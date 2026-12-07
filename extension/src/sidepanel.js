@@ -471,13 +471,11 @@ function renderPageStrip() {
       ? "WebMCP shim"
       : source.includes("document.modelContext")
         ? "WebMCP native"
-        : source.includes("window.")
-          ? "WebMCP mirror"
-          : source === "declarative-form"
-            ? "HTML forms"
-            : source === "restricted"
-              ? "restricted"
-              : "no WebMCP";
+        : source === "declarative-form"
+          ? "HTML forms"
+          : source === "restricted"
+            ? "restricted"
+            : "no WebMCP";
   el.pageSourceBadge.className = `micro-pill ${total > 0 ? "emerald" : "muted"}`;
 
   el.pageToolsPill.textContent =

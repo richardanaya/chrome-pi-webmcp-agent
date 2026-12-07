@@ -54,8 +54,8 @@ test("PiWebMcpController updates system prompt and WebMCP tools dynamically with
     { tabId: 1, url: "http://localhost:8080/", origin: "http://localhost:8080", title: "Global Space", discoverySource: "document.modelContext (shim)" },
     [
       {
-        name: "world_list_entities",
-        description: "List world entities",
+        name: "list_items",
+        description: "List items",
         inputSchema: { type: "object", properties: {} },
         annotations: { readOnlyHint: true },
         source: "document.modelContext",
@@ -64,9 +64,9 @@ test("PiWebMcpController updates system prompt and WebMCP tools dynamically with
   );
 
   assert.equal(agent.state.tools.length, 1);
-  assert.equal(agent.state.tools[0].name, "world_list_entities");
+  assert.equal(agent.state.tools[0].name, "list_items");
   assert.ok(agent.state.systemPrompt.includes("http://localhost:8080/"));
-  assert.ok(agent.state.systemPrompt.includes("world_list_entities"));
+  assert.ok(agent.state.systemPrompt.includes("list_items"));
 
   // Calling resetSession + syncing again must also work cleanly
   controller.resetSession();
@@ -145,8 +145,8 @@ test("in-browser Pi Agent executes approved WebMCP tool and blocks denied tool",
           {
             type: "toolCall",
             id: "tc_1",
-            name: "sky_set_preset",
-            arguments: { preset: "midnight_aurora" },
+            name: "set_theme",
+            arguments: { theme: "dark" },
           },
         ],
         api: model.api,
@@ -168,7 +168,7 @@ test("in-browser Pi Agent executes approved WebMCP tool and blocks denied tool",
 
     const finalMsg = {
       role: "assistant",
-      content: [{ type: "text", text: "Sky changed to midnight_aurora!" }],
+      content: [{ type: "text", text: "Theme changed to dark!" }],
       api: model.api,
       provider: model.provider,
       model: model.id,
@@ -178,7 +178,7 @@ test("in-browser Pi Agent executes approved WebMCP tool and blocks denied tool",
     };
     return createFakeStream([
       { type: "start", partial: finalMsg },
-      { type: "text_delta", contentIndex: 0, delta: "Sky changed to midnight_aurora!", partial: finalMsg },
+      { type: "text_delta", contentIndex: 0, delta: "Theme changed to dark!", partial: finalMsg },
       { type: "done", reason: "stop", message: finalMsg },
     ]);
   };
@@ -189,13 +189,13 @@ test("in-browser Pi Agent executes approved WebMCP tool and blocks denied tool",
       systemPrompt: "WebMCP test agent",
       tools: [
         {
-          name: "sky_set_preset",
-          label: "sky_set_preset",
-          description: "Set sky preset",
+          name: "set_theme",
+          label: "set_theme",
+          description: "Set theme theme",
           parameters: {
             type: "object",
-            properties: { preset: { type: "string" } },
-            required: ["preset"],
+            properties: { theme: { type: "string" } },
+            required: ["theme"],
           },
           async execute(_id, params) {
             executedArgs = params;
@@ -204,9 +204,9 @@ test("in-browser Pi Agent executes approved WebMCP tool and blocks denied tool",
                 {
                   type: "text",
                   text: wrapUntrustedToolResult({
-                    toolName: "sky_set_preset",
+                    toolName: "set_theme",
                     origin: "http://localhost:8080",
-                    result: { applied: params.preset },
+                    result: { applied: params.theme },
                   }),
                 },
               ],
@@ -219,11 +219,11 @@ test("in-browser Pi Agent executes approved WebMCP tool and blocks denied tool",
     streamFn: mockStreamFn,
   });
 
-  await agent.prompt("Switch the sky to midnight aurora");
+  await agent.prompt("Switch the theme to dark");
 
-  assert.deepEqual(executedArgs, { preset: "midnight_aurora" });
+  assert.deepEqual(executedArgs, { theme: "dark" });
   assert.ok(sawToolResult.includes("WEBMCP_TOOL_RESULT_"));
-  assert.ok(sawToolResult.includes("midnight_aurora"));
+  assert.ok(sawToolResult.includes("dark"));
   assert.equal(callCount, 2);
 
   // Now verify beforeToolCall blocks a denied tool cleanly
@@ -235,9 +235,9 @@ test("in-browser Pi Agent executes approved WebMCP tool and blocks denied tool",
       systemPrompt: "WebMCP block test",
       tools: [
         {
-          name: "delete_world",
-          label: "delete_world",
-          description: "Delete world",
+          name: "delete_item",
+          label: "delete_item",
+          description: "Delete item",
           parameters: { type: "object", properties: {} },
           async execute() {
             deniedExecuted = true;
@@ -251,7 +251,7 @@ test("in-browser Pi Agent executes approved WebMCP tool and blocks denied tool",
       if (blockTurn === 1) {
         const msg = {
           role: "assistant",
-          content: [{ type: "toolCall", id: "tc_deny", name: "delete_world", arguments: {} }],
+          content: [{ type: "toolCall", id: "tc_deny", name: "delete_item", arguments: {} }],
           api: model.api,
           provider: model.provider,
           model: model.id,

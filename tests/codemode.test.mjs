@@ -54,7 +54,7 @@ test("PiWebMcpController exposes WebMCP tools through codemode in only/on/off mo
       const res = await onToolCall({
         callId: "c1",
         toolName: code.trim(),
-        args: { preset: "midnight_aurora" },
+        args: { theme: "dark" },
       });
       return {
         ok: true,
@@ -71,11 +71,11 @@ test("PiWebMcpController exposes WebMCP tools through codemode in only/on/off mo
     onEvent: () => {},
     onApprovalRequest: async ({ toolName }) => {
       approvalCalls.push(toolName);
-      return toolName === "sky_set_preset" ? "allow-once" : "deny";
+      return toolName === "set_theme" ? "allow-once" : "deny";
     },
     onExecutePageTool: async ({ toolName, args }) => {
       executedCalls.push({ toolName, args });
-      return { ok: true, result: { applied: args.preset } };
+      return { ok: true, result: { applied: args.theme } };
     },
   });
 
@@ -83,10 +83,10 @@ test("PiWebMcpController exposes WebMCP tools through codemode in only/on/off mo
   controller.setApiKey("xai", "test-key");
   controller.setModel(model, "off");
   controller.updateWebMcpContext(
-    { tabId: 1, url: "http://localhost:8080/", origin: "http://localhost:8080", title: "World", discoverySource: "document.modelContext" },
+    { tabId: 1, url: "http://localhost:8080/", origin: "http://localhost:8080", title: "Example App", discoverySource: "document.modelContext" },
     [
-      { name: "sky_set_preset", description: "Set sky", inputSchema: { type: "object", properties: { preset: { type: "string" } } }, annotations: {} },
-      { name: "delete_world", description: "Delete world", inputSchema: { type: "object", properties: {} }, annotations: { destructiveHint: true } },
+      { name: "set_theme", description: "Set theme", inputSchema: { type: "object", properties: { theme: { type: "string" } } }, annotations: {} },
+      { name: "delete_item", description: "Delete item", inputSchema: { type: "object", properties: {} }, annotations: { destructiveHint: true } },
     ]
   );
 
@@ -97,33 +97,33 @@ test("PiWebMcpController exposes WebMCP tools through codemode in only/on/off mo
     ["codemode"]
   );
   assert.ok(agent.state.systemPrompt.includes("CODEMODE"));
-  assert.ok(agent.state.systemPrompt.includes("sky_set_preset"));
+  assert.ok(agent.state.systemPrompt.includes("set_theme"));
 
   // Hybrid mode ("on"): declares codemode + direct WebMCP tools
   controller.setCodemodeMode("on");
   assert.deepEqual(
     agent.state.tools.map((t) => t.name),
-    ["codemode", "sky_set_preset", "delete_world"]
+    ["codemode", "set_theme", "delete_item"]
   );
 
   // Direct only ("off"): hides codemode
   controller.setCodemodeMode("off");
   assert.deepEqual(
     agent.state.tools.map((t) => t.name),
-    ["sky_set_preset", "delete_world"]
+    ["set_theme", "delete_item"]
   );
 
   // Switch back to "only" and execute codemode tool -> approved tool runs & returns boundary-wrapped output
   controller.setCodemodeMode("only");
   const cmTool = agent.state.tools[0];
-  const okResult = await cmTool.execute("tc_1", { code: "sky_set_preset" });
+  const okResult = await cmTool.execute("tc_1", { code: "set_theme" });
   assert.equal(executedCalls.length, 1);
-  assert.deepEqual(approvalCalls, ["sky_set_preset"]);
+  assert.deepEqual(approvalCalls, ["set_theme"]);
   assert.ok(okResult.content[0].text.includes("WEBMCP_TOOL_RESULT_"));
-  assert.ok(okResult.content[0].text.includes("midnight_aurora"));
+  assert.ok(okResult.content[0].text.includes("dark"));
 
   // Denied tool inside codemode must throw (blocked before execution)
-  await assert.rejects(() => cmTool.execute("tc_2", { code: "delete_world" }), /User denied/);
+  await assert.rejects(() => cmTool.execute("tc_2", { code: "delete_item" }), /User denied/);
   assert.equal(executedCalls.length, 1);
 
   // Unknown / non-WebMCP tool inside codemode must be blocked by sandbox

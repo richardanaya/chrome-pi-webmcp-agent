@@ -215,42 +215,6 @@ export async function discoverWebMcpToolsInPage() {
     }
   }
 
-  // 5. Fallback for pages with an in-page WebMCP mirror that loaded before the extension attached
-  if (tools.length === 0) {
-    const mirrorCandidates = [
-      ["window.globalSpaceMCP", window.globalSpaceMCP],
-      ["window.metaverseMCP", window.metaverseMCP],
-      ["window.webMCP", window.webMCP],
-      ["window.__webmcp", window.__webmcp],
-    ];
-    for (const [label, mirror] of mirrorCandidates) {
-      if (!mirror || typeof mirror.listTools !== "function") continue;
-      if (typeof mirror.callTool !== "function" && typeof mirror.executeTool !== "function") continue;
-      try {
-        const mirrorTools = await mirror.listTools();
-        if (Array.isArray(mirrorTools) && mirrorTools.length > 0) {
-          sources.push(label);
-          for (const t of mirrorTools) {
-            if (!t || typeof t.name !== "string" || !t.name || seen.has(t.name)) continue;
-            seen.add(t.name);
-            tools.push({
-              name: String(t.name),
-              title: t.title ? String(t.title) : "",
-              description: String(t.description || ""),
-              inputSchema: parseSchema(t.inputSchema),
-              annotations: normalizeAnnotations(t.annotations),
-              origin: location.origin || "",
-              source: label,
-            });
-          }
-          break;
-        }
-      } catch {
-        // Ignore
-      }
-    }
-  }
-
   return {
     url: location.href,
     origin: location.origin,
@@ -408,27 +372,6 @@ export async function executeWebMcpToolInPage(toolName, argsObj, preferredSource
       });
 
       return serializeResult(submitResult);
-    }
-
-    // 5. Fallback for in-page WebMCP mirror (e.g. tabs already open before extension load)
-    const mirrorMap = {
-      "window.globalSpaceMCP": window.globalSpaceMCP,
-      "window.metaverseMCP": window.metaverseMCP,
-      "window.webMCP": window.webMCP,
-      "window.__webmcp": window.__webmcp,
-    };
-    const mirror = preferredSource && mirrorMap[preferredSource]
-      ? mirrorMap[preferredSource]
-      : window.globalSpaceMCP || window.metaverseMCP || window.webMCP || window.__webmcp;
-    if (mirror) {
-      if (typeof mirror.callTool === "function") {
-        const res = await mirror.callTool(toolName, argsObj || {});
-        return serializeResult(res);
-      }
-      if (typeof mirror.executeTool === "function") {
-        const res = await mirror.executeTool(toolName, argsObj || {});
-        return serializeResult(res);
-      }
     }
 
     return {

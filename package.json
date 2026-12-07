@@ -1,6 +1,6 @@
 {
   "name": "chrome-pi-webmcp-agent",
-  "version": "1.1.1",
+  "version": "1.1.2",
   "private": true,
   "type": "module",
   "description": "Secure Chrome Extension running the Pi coding agent (@earendil-works/pi-agent-core + pi-ai) directly in the browser to control webpage WebMCP tools",
