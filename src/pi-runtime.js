@@ -19,6 +19,8 @@ import { GOOGLE_MODELS } from "@earendil-works/pi-ai/providers/google.models";
 import { GROQ_MODELS } from "@earendil-works/pi-ai/providers/groq.models";
 import { MISTRAL_MODELS } from "@earendil-works/pi-ai/providers/mistral.models";
 import { OPENAI_MODELS } from "@earendil-works/pi-ai/providers/openai.models";
+import { OPENCODE_MODELS } from "@earendil-works/pi-ai/providers/opencode.models";
+import { OPENCODE_GO_MODELS } from "@earendil-works/pi-ai/providers/opencode-go.models";
 import { OPENROUTER_MODELS } from "@earendil-works/pi-ai/providers/openrouter.models";
 import { XAI_MODELS } from "@earendil-works/pi-ai/providers/xai.models";
 import {
@@ -78,6 +80,22 @@ export const PROVIDER_CATALOG = [
     keyPlaceholder: "sk-or-...",
     requiresKey: true,
     models: Object.values(OPENROUTER_MODELS),
+  },
+  {
+    id: "opencode",
+    name: "OpenCode Zen",
+    hint: "OpenCode Zen model gateway",
+    keyPlaceholder: "OpenCode API key",
+    requiresKey: true,
+    models: Object.values(OPENCODE_MODELS),
+  },
+  {
+    id: "opencode-go",
+    name: "OpenCode Go",
+    hint: "OpenCode Go subscription models",
+    keyPlaceholder: "OpenCode API key",
+    requiresKey: true,
+    models: Object.values(OPENCODE_GO_MODELS),
   },
   {
     id: "groq",
@@ -169,20 +187,44 @@ export function buildCustomModel({
 }
 
 /**
+ * OpenCode gates each conversation with an `x-opencode-session` routing header.
+ * Pi's provider wrapper normally adds it, but this runtime calls the underlying
+ * protocol streams directly, so mirror it here.
+ */
+export function withOpenCodeSession(model, options = {}) {
+  if (model?.provider !== "opencode" && model?.provider !== "opencode-go") {
+    return options;
+  }
+  const headers = { ...(options.headers || {}) };
+  const hasSessionHeader = Object.keys(headers).some(
+    (name) => name.toLowerCase() === "x-opencode-session"
+  );
+  if (!hasSessionHeader) {
+    headers["x-opencode-session"] =
+      options.sessionId ||
+      (typeof crypto !== "undefined" && typeof crypto.randomUUID === "function"
+        ? crypto.randomUUID()
+        : `pi-${Date.now()}-${Math.random().toString(36).slice(2)}`);
+  }
+  return { ...options, headers };
+}
+
+/**
  * Browser-native Pi stream router dispatching each model to its exact pi-ai protocol.
  */
 export function streamForModel(model, context, options = {}) {
+  const preparedOptions = withOpenCodeSession(model, options);
   switch (model.api) {
     case "anthropic-messages":
-      return streamAnthropicMessages(model, context, options);
+      return streamAnthropicMessages(model, context, preparedOptions);
     case "openai-completions":
-      return streamOpenAICompletions(model, context, options);
+      return streamOpenAICompletions(model, context, preparedOptions);
     case "openai-responses":
-      return streamOpenAIResponses(model, context, options);
+      return streamOpenAIResponses(model, context, preparedOptions);
     case "google-generative-ai":
-      return streamGoogleGenerativeAi(model, context, options);
+      return streamGoogleGenerativeAi(model, context, preparedOptions);
     case "mistral-conversations":
-      return streamMistralConversations(model, context, options);
+      return streamMistralConversations(model, context, preparedOptions);
     default:
       throw new Error(`Unsupported browser model API protocol: ${model.api}`);
   }

@@ -27,6 +27,14 @@ export {
   PROVIDER_CATALOG,
 };
 
+function createSessionId() {
+  try {
+    return crypto.randomUUID();
+  } catch {
+    return `pi-${Date.now()}-${Math.random().toString(36).slice(2)}`;
+  }
+}
+
 /**
  * Wraps the in-browser Pi `Agent` (`@earendil-works/pi-agent-core`) with:
  * - Pi Codemode (`codemode` tool running inside Chrome's opaque-origin MV3 sandbox)
@@ -63,6 +71,7 @@ export class PiWebMcpController {
     this.activeToolMap = new Map(); // safeName -> meta
 
     this.agent = null;
+    this.sessionId = createSessionId();
     this.unsubscribe = null;
   }
 
@@ -492,6 +501,7 @@ export class PiWebMcpController {
 
     if (!this.agent) {
       this.agent = new Agent({
+        sessionId: this.sessionId,
         initialState: {
           model: this.model,
           thinkingLevel: this.thinkingLevel,
@@ -566,6 +576,8 @@ export class PiWebMcpController {
     this.codemodeHost?.resetStore();
     if (this.agent) {
       this.agent.reset();
+      this.sessionId = createSessionId();
+      this.agent.sessionId = this.sessionId;
       this._syncAgentToolsAndPrompt();
     }
   }

@@ -9,7 +9,7 @@ No local bridge daemon, no open localhost ports, and no shell/filesystem access.
 ## Features
 
 - **In-Browser Pi Agent Runtime**: Runs `@earendil-works/pi-agent-core` (`Agent`) and `@earendil-works/pi-ai` natively inside Chrome's Side Panel with streaming responses, collapsible reasoning traces, multi-step tool execution, and abort/reset support.
-- **Simple Model Configuration**: Pick from 525+ built-in models across **Anthropic**, **OpenAI**, **Google Gemini**, **OpenRouter**, **Groq**, **xAI**, **DeepSeek**, and **Mistral**, or connect any **Custom / Local** OpenAI- or Anthropic-compatible endpoint (Ollama, LM Studio, vLLM, llama.cpp).
+- **Simple Model Configuration**: Pick from 600+ built-in models across **Anthropic**, **OpenAI**, **Google Gemini**, **OpenRouter**, **OpenCode Zen**, **OpenCode Go**, **Groq**, **xAI**, **DeepSeek**, and **Mistral**, or connect any **Custom / Local** OpenAI- or Anthropic-compatible endpoint (Ollama, LM Studio, vLLM, llama.cpp).
 - **Subscription Accounts**: Use an existing plan instead of an API key — **Claude Pro/Max**, **ChatGPT Plus/Pro**, or **SuperGrok / X Premium**. Sign-in runs in the browser (PKCE copy-code, loopback-URL paste, or device code), access tokens refresh automatically, and credentials follow the same session-only/local-only storage policy as API keys.
 - **Universal WebMCP Discovery & Control**:
   - Native W3C / Chrome `document.modelContext` (`getTools` / `executeTool`)

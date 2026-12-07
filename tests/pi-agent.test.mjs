@@ -7,6 +7,7 @@ import {
   getModelsForProvider,
   getSupportedThinkingLevels,
   PROVIDER_CATALOG,
+  withOpenCodeSession,
   wrapUntrustedToolResult,
 } from "../extension/dist/pi-runtime.bundle.js";
 
@@ -86,6 +87,43 @@ test("bundled pi-runtime exports full provider catalog and custom model builder"
   });
   assert.equal(custom.provider, "custom");
   assert.equal(custom.api, "openai-completions");
+});
+
+test("bundled catalog includes OpenCode Zen and OpenCode Go providers", () => {
+  const opencode = PROVIDER_CATALOG.find((p) => p.id === "opencode");
+  const opencodeGo = PROVIDER_CATALOG.find((p) => p.id === "opencode-go");
+  assert.ok(opencode, "OpenCode Zen provider must be listed");
+  assert.ok(opencodeGo, "OpenCode Go provider must be listed");
+  assert.ok(opencode.models.length > 0);
+  assert.ok(opencodeGo.models.length > 0);
+
+  const supportedApis = new Set([
+    "anthropic-messages",
+    "openai-completions",
+    "openai-responses",
+    "google-generative-ai",
+    "mistral-conversations",
+  ]);
+  for (const model of [...opencode.models, ...opencodeGo.models]) {
+    assert.ok(supportedApis.has(model.api), `${model.provider}/${model.id} uses unsupported API ${model.api}`);
+  }
+});
+
+test("OpenCode requests receive the required per-conversation session header", () => {
+  const model = PROVIDER_CATALOG.find((p) => p.id === "opencode-go").models[0];
+  const prepared = withOpenCodeSession(model, { sessionId: "session-1", headers: { "x-other": "1" } });
+  assert.equal(prepared.headers["x-opencode-session"], "session-1");
+  assert.equal(prepared.headers["x-other"], "1");
+
+  const preserved = withOpenCodeSession(model, {
+    sessionId: "session-2",
+    headers: { "x-opencode-session": "explicit" },
+  });
+  assert.equal(preserved.headers["x-opencode-session"], "explicit");
+
+  const anthropic = PROVIDER_CATALOG.find((p) => p.id === "anthropic").models[0];
+  const untouched = withOpenCodeSession(anthropic, { sessionId: "session-3" });
+  assert.equal(untouched.headers, undefined);
 });
 
 test("in-browser Pi Agent executes approved WebMCP tool and blocks denied tool", async () => {
