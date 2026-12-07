@@ -1,5 +1,7 @@
 # chrome-pi-webmcp-agent
 
+[![Install package](https://img.shields.io/badge/install-download%20extension-ffffff?style=flat-square)](https://richardanaya.github.io/chrome-pi-webmcp-agent/)
+
 A Chrome Extension (Manifest V3) that runs the **Pi agent** (`@earendil-works/pi-agent-core` + `@earendil-works/pi-ai`) **directly inside the browser Side Panel** to securely discover, inspect, and control **WebMCP** tools on the current webpage.
 
 No local bridge daemon, no open localhost ports, and no shell/filesystem access.
