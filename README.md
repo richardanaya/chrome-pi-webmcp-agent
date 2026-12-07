@@ -55,12 +55,14 @@ Tokens are refreshed before each message when they are close to expiry. Sign out
 The repository ships a static GitHub Pages site in `site/` with an installable extension package:
 
 ```bash
-# Build the runtime, then produce site/download/*.zip + latest.json
+# Build the runtime, produce site/download/*.zip + latest.json, and publish
+# the site to the gh-pages branch.
 bun run build:ci
 npm run package:extension
+npm run deploy:pages
 ```
 
-The [Pages workflow](.github/workflows/pages.yml) builds, tests, packages, and deploys the site on every push to `main`. The site links to `site/download/pi-webmcp-agent-extension.zip`, which is loaded through `chrome://extensions → Load unpacked` after extraction.
+The site links to `site/download/pi-webmcp-agent-extension.zip`. GitHub Pages serves the `gh-pages` branch at <https://richardanaya.github.io/chrome-pi-webmcp-agent/>. After downloading, unzip the package and load it through `chrome://extensions → Load unpacked`.
 
 ## Development & Tests
 
