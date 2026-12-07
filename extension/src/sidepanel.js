@@ -1813,6 +1813,7 @@ function wireEvents() {
   for (const radio of document.querySelectorAll('input[name="auth-mode"]')) {
     radio.addEventListener("change", async () => {
       if (!radio.checked) return;
+      if (state.login) cancelSubscriptionLogin();
       const providerId = state.config.provider;
       state.config.auth[providerId] = radio.value;
       syncControllerKey(providerId);
@@ -1879,6 +1880,7 @@ function wireEvents() {
   });
 
   el.cfgProvider.addEventListener("change", () => {
+    if (state.login) cancelSubscriptionLogin();
     state.config.provider = el.cfgProvider.value;
     el.cfgModelFilter.value = "";
     if (state.config.provider !== "custom") {
