@@ -1,0 +1,11 @@
+{
+  "name": "Pi WebMCP Agent",
+  "version": "1.2.0",
+  "filename": "pi-webmcp-agent-extension.zip",
+  "versionedFilename": "pi-webmcp-agent-extension-v1.2.0.zip",
+  "sizeBytes": 392254,
+  "sha256": "711ff06381897df02d29752082d5f8836fb317e5bd1e1c9e6bb88afba9b3f167",
+  "builtAt": "2026-12-08T02:12:25.256Z",
+  "source": "richardanaya/chrome-pi-webmcp-agent",
+  "manifestVersion": 3
+}

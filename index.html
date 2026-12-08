@@ -1,0 +1,181 @@
+<!DOCTYPE html>
+<html lang="en">
+  <head>
+    <meta charset="UTF-8" />
+    <meta name="viewport" content="width=device-width, initial-scale=1.0" />
+    <title>Pi WebMCP Agent — run Pi in Chrome, control webpage tools</title>
+    <meta
+      name="description"
+      content="A sandboxed Chrome Side Panel agent that discovers and controls WebMCP tools using Pi, with API key or subscription account sign-in."
+    />
+    <meta name="theme-color" content="#09090b" />
+    <link rel="icon" type="image/png" href="icon-128.png" />
+    <link rel="stylesheet" href="styles.css" />
+  </head>
+  <body>
+    <div class="glow" aria-hidden="true"></div>
+
+    <header class="site-header">
+      <a class="brand" href="./">
+        <img src="icon-128.png" width="32" height="32" alt="" />
+        <span>Pi WebMCP Agent</span>
+      </a>
+      <nav>
+        <a href="#install">Install</a>
+        <a href="#accounts">Accounts</a>
+        <a href="#security">Security</a>
+        <a href="https://github.com/richardanaya/chrome-pi-webmcp-agent">GitHub</a>
+      </nav>
+    </header>
+
+    <main>
+      <section class="hero">
+        <div class="badge">Chrome Extension · Manifest V3 · In-browser Pi agent</div>
+        <h1>Bring Pi into Chrome.<br />Let it use the page's own tools.</h1>
+        <p class="lede">
+          Pi WebMCP Agent runs the Pi coding agent entirely inside Chrome's Side Panel and controls
+          WebMCP tools exposed by the active webpage — with an approval gate before anything mutates.
+          No localhost bridge, no shell, no filesystem access.
+        </p>
+        <div class="hero-actions">
+          <a id="download-primary" class="btn btn-primary" href="download/pi-webmcp-agent-extension.zip" download>
+            Download extension package
+          </a>
+          <a class="btn" href="#install">How to install</a>
+        </div>
+        <div id="package-meta" class="package-meta">
+          <span>Latest package</span>
+          <code id="package-version">loading…</code>
+        </div>
+      </section>
+
+      <section class="features" aria-label="Features">
+        <article>
+          <h2>WebMCP inspector</h2>
+          <p>Discover native <code>document.modelContext</code>, testing APIs, legacy polyfills, and declarative HTML form tools. Search, inspect schemas, and run any tool manually.</p>
+        </article>
+        <article>
+          <h2>Subscription sign-in</h2>
+          <p>Use Claude Pro/Max, ChatGPT Plus/Pro, or SuperGrok / X Premium instead of an API key. Tokens refresh automatically and stay in extension storage.</p>
+        </article>
+        <article>
+          <h2>Codemode runtime</h2>
+          <p>Let Pi orchestrate dozens of page tools from an opaque-origin MV3 sandbox with <code>connect-src 'none'</code> — or expose each tool directly.</p>
+        </article>
+        <article>
+          <h2>Human approval gate</h2>
+          <p>Read-only tools can run automatically. Mutating tools pause for <em>Approve once</em>, <em>Allow session</em>, or <em>Deny</em>.</p>
+        </article>
+      </section>
+
+      <section id="install" class="install">
+        <div class="section-head">
+          <h2>Install the package</h2>
+          <p>Chrome loads extensions from an unpacked folder. Download, extract, then point Chrome at it.</p>
+        </div>
+        <ol class="steps">
+          <li>
+            <div class="step-num">1</div>
+            <div>
+              <h3>Download the package</h3>
+              <p><a href="download/pi-webmcp-agent-extension.zip" download>pi-webmcp-agent-extension.zip</a> — the same build is also available as <a id="versioned-download" href="download/pi-webmcp-agent-extension.zip">a versioned archive</a>.</p>
+            </div>
+          </li>
+          <li>
+            <div class="step-num">2</div>
+            <div>
+              <h3>Extract it</h3>
+              <p>Unzip it somewhere permanent, for example <code>~/Extensions/pi-webmcp-agent</code>. Chrome reads this folder on every launch.</p>
+            </div>
+          </li>
+          <li>
+            <div class="step-num">3</div>
+            <div>
+              <h3>Load unpacked</h3>
+              <p>Open <code>chrome://extensions</code>, enable <strong>Developer mode</strong>, click <strong>Load unpacked</strong>, and select the extracted folder that contains <code>manifest.json</code>.</p>
+            </div>
+          </li>
+          <li>
+            <div class="step-num">4</div>
+            <div>
+              <h3>Open the Side Panel</h3>
+              <p>Click the Pi WebMCP toolbar icon on any page, choose a model in <strong>Config</strong>, and sign in with a subscription or paste an API key.</p>
+            </div>
+          </li>
+        </ol>
+        <p class="fineprint">
+          Requirements: Chrome 116+ (Side Panel), or another Chromium browser with Side Panel support. Works with native WebMCP or the extension's built-in
+          <code>document.modelContext</code> shim when Chrome's experimental flag is off. Updates require downloading a newer package and clicking <strong>Reload</strong> on
+          <code>chrome://extensions</code>.
+        </p>
+      </section>
+
+      <section id="accounts" class="accounts">
+        <div class="section-head">
+          <h2>Choose how you pay for models</h2>
+          <p>Every provider can also use a normal API key. Subscription accounts are optional.</p>
+        </div>
+        <div class="account-grid">
+          <article>
+            <span class="pill">Anthropic</span>
+            <h3>Claude Pro / Max</h3>
+            <p>Sign in with your Claude account using Anthropic's copy-code OAuth flow. Great for Sonnet and Opus models.</p>
+          </article>
+          <article>
+            <span class="pill">OpenAI</span>
+            <h3>ChatGPT Plus / Pro</h3>
+            <p>Sign in with ChatGPT. The extension completes the localhost callback by asking you to paste the final redirect URL.</p>
+          </article>
+          <article>
+            <span class="pill">xAI</span>
+            <h3>SuperGrok / X Premium</h3>
+            <p>Approve a device code in your browser. The side panel polls xAI and finishes sign-in automatically.</p>
+          </article>
+          <article>
+            <span class="pill">Bring your own</span>
+            <h3>API keys &amp; local models</h3>
+            <p>Use OpenAI, Anthropic, Gemini, OpenRouter, OpenCode Zen/Go, Groq, DeepSeek, Mistral keys — or point at Ollama, LM Studio, vLLM, or llama.cpp.</p>
+          </article>
+        </div>
+      </section>
+
+      <section id="security" class="security">
+        <div class="section-head">
+          <h2>Built for untrusted pages</h2>
+          <p>The agent is powerful by design, so the guardrails are explicit.</p>
+        </div>
+        <ul class="checks">
+          <li>Pi runs in Chrome's sandboxed extension process — zero shell, filesystem, or local ports.</li>
+          <li>Origin-pinned execution blocks mid-call navigation hijacking.</li>
+          <li>Webpage tool output is size-bounded and wrapped in randomized cryptographic delimiters.</li>
+          <li>Strict MV3 CSP and zero <code>innerHTML</code> across the UI.</li>
+          <li>API keys and OAuth tokens default to session-only storage; local-only persistence is opt-in and never cloud-synced.</li>
+        </ul>
+      </section>
+
+      <section class="package">
+        <div>
+          <h2>Package checksum</h2>
+          <p class="fineprint">Verify the download before loading it into Chrome.</p>
+        </div>
+        <dl>
+          <div><dt>Version</dt><dd id="meta-version">—</dd></div>
+          <div><dt>Size</dt><dd id="meta-size">—</dd></div>
+          <div><dt>SHA-256</dt><dd><code id="meta-sha">—</code></dd></div>
+          <div><dt>Built</dt><dd id="meta-built">—</dd></div>
+        </dl>
+      </section>
+    </main>
+
+    <footer>
+      <span>Pi WebMCP Agent</span>
+      <span class="footer-links">
+        <a href="https://github.com/richardanaya/chrome-pi-webmcp-agent">Source</a>
+        <a href="https://github.com/richardanaya/chrome-pi-webmcp-agent/blob/main/README.md">Docs</a>
+        <a href="https://github.com/richardanaya/chrome-pi-webmcp-agent/issues">Issues</a>
+      </span>
+    </footer>
+
+    <script type="module" src="app.js"></script>
+  </body>
+</html>
