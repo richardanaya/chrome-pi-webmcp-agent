@@ -77,3 +77,7 @@ npm run build
 npm test
 # or: node --test tests/*.test.mjs
 ```
+
+## License
+
+MIT License — Copyright (c) 2026 Richard Anaya. See [LICENSE](LICENSE).

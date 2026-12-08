@@ -3,6 +3,8 @@
   "version": "1.1.2",
   "private": true,
   "type": "module",
+  "author": "Richard Anaya",
+  "license": "MIT",
   "description": "Secure Chrome Extension running the Pi coding agent (@earendil-works/pi-agent-core + pi-ai) directly in the browser to control webpage WebMCP tools",
   "scripts": {
     "build": "mise exec bun@latest -- bun run scripts/build.mjs",
