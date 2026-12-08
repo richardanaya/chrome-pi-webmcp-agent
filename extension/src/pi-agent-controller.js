@@ -43,6 +43,34 @@ function createSessionId() {
  * - Human-in-the-loop approval gate (`ask-mutating` | `ask-always` | `auto-allow` + per-tool & per-origin persistent rules)
  * - Prompt-injection boundary framing on all webpage tool outputs
  */
+function normalizeOriginKey(origin) {
+  return origin && typeof origin === "string" ? origin : "__none__";
+}
+
+let queueEntryCounter = 0;
+
+function createOriginSession(originKey) {
+  return {
+    originKey,
+    sessionId: createSessionId(),
+    agent: null,
+    unsubscribe: null,
+    codemodeStore: {},
+    queuedFollowUps: [], // [{ id, kind: "followUp", text, message }]
+    queuedSteering: [], // [{ id, kind: "guidance", text, message }]
+    sessionAllowedTools: new Set(), // `${origin}::${rawToolName}`
+    page: {
+      tabId: null,
+      url: "",
+      origin: originKey === "__none__" ? "" : originKey,
+      title: "",
+      discoverySource: "none",
+    },
+    exposedTools: [],
+    activeToolMap: new Map(), // safeName -> meta
+  };
+}
+
 export class PiWebMcpController {
   constructor({ onEvent, onApprovalRequest, onExecutePageTool, onNestedToolEvent, codemodeHost }) {
     this.onEvent = onEvent;
@@ -56,23 +84,39 @@ export class PiWebMcpController {
     this.apiKeys = {}; // { [providerId]: string }
     this.approvalPolicy = "ask-mutating";
     this.codemodeMode = "only"; // "only" (default) | "on" | "off"
-    this.sessionAllowedTools = new Set(); // `${origin}::${rawToolName}`
     this.alwaysAllowedTools = new Set(); // persisted `${origin}::${rawToolName}`
     this.dangerouslyAllowedOrigins = new Set(); // persisted origin strings
 
-    this.page = {
-      tabId: null,
-      url: "",
-      origin: "",
-      title: "",
-      discoverySource: "none",
-    };
-    this.exposedTools = [];
-    this.activeToolMap = new Map(); // safeName -> meta
+    // Per-origin isolated sessions (history, agent, codemode store, session approvals)
+    this.originSessions = new Map();
+    this.activeOriginKey = "__none__";
+    const initialSession = this._getOrCreateSession("__none__");
+    this._bindActiveSession(initialSession);
+  }
 
-    this.agent = null;
-    this.sessionId = createSessionId();
-    this.unsubscribe = null;
+  _getOrCreateSession(originKey) {
+    const key = normalizeOriginKey(originKey);
+    let session = this.originSessions.get(key);
+    if (!session) {
+      session = createOriginSession(key);
+      this.originSessions.set(key, session);
+    }
+    return session;
+  }
+
+  _getActiveSession() {
+    return this._getOrCreateSession(this.activeOriginKey);
+  }
+
+  _bindActiveSession(session) {
+    this.activeOriginKey = session.originKey;
+    this.page = session.page;
+    this.exposedTools = session.exposedTools;
+    this.activeToolMap = session.activeToolMap;
+    this.sessionAllowedTools = session.sessionAllowedTools;
+    this.agent = session.agent;
+    this.sessionId = session.sessionId;
+    this.unsubscribe = session.unsubscribe;
   }
 
   setApiKey(providerId, key) {
@@ -98,12 +142,14 @@ export class PiWebMcpController {
   setCodemodeMode(mode) {
     if (mode === "only" || mode === "on" || mode === "off") {
       this.codemodeMode = mode;
-      this._syncAgentToolsAndPrompt();
+      this._syncAgentToolsAndPrompt(this._getActiveSession());
     }
   }
 
   clearSessionApprovals() {
-    this.sessionAllowedTools.clear();
+    for (const session of this.originSessions.values()) {
+      session.sessionAllowedTools.clear();
+    }
   }
 
   setPersistentPermissions({ alwaysAllowedTools = [], dangerouslyAllowedOrigins = [] } = {}) {
@@ -152,31 +198,40 @@ export class PiWebMcpController {
     } else if (!supported.includes(this.thinkingLevel)) {
       this.thinkingLevel = supported[0] || "off";
     }
-    if (this.agent && this.model) {
-      this.agent.state.model = this.model;
-      this.agent.state.thinkingLevel = this.thinkingLevel;
+    for (const session of this.originSessions.values()) {
+      if (session.agent && this.model) {
+        session.agent.state.model = this.model;
+        session.agent.state.thinkingLevel = this.thinkingLevel;
+      }
     }
   }
 
   setThinkingLevel(level) {
     const supported = this.model ? getSupportedThinkingLevels(this.model) : ["off"];
     this.thinkingLevel = supported.includes(level) ? level : supported[0] || "off";
-    if (this.agent) {
-      this.agent.state.thinkingLevel = this.thinkingLevel;
+    for (const session of this.originSessions.values()) {
+      if (session.agent) {
+        session.agent.state.thinkingLevel = this.thinkingLevel;
+      }
     }
   }
 
   updateWebMcpContext(page, enabledTools) {
-    const prevOrigin = this.page?.origin || "";
-    this.page = page || { tabId: null, url: "", origin: "", title: "", discoverySource: "none" };
-
-    if (prevOrigin && this.page.origin && prevOrigin !== this.page.origin) {
-      this.sessionAllowedTools.clear();
+    const nextPage = page || { tabId: null, url: "", origin: "", title: "", discoverySource: "none" };
+    if (nextPage.discoverySource === "error") {
+      return { originChanged: false, originKey: this.activeOriginKey };
     }
+
+    const prevOriginKey = this.activeOriginKey;
+    const nextOriginKey = normalizeOriginKey(nextPage.origin || "");
+    const originChanged = prevOriginKey !== nextOriginKey;
+    const session = this._getOrCreateSession(nextOriginKey);
+
+    session.page = nextPage;
 
     const usedNames = new Set();
     const mapped = [];
-    this.activeToolMap.clear();
+    session.activeToolMap.clear();
 
     for (const rawTool of enabledTools || []) {
       if (!rawTool || typeof rawTool.name !== "string" || !rawTool.name.trim()) continue;
@@ -188,27 +243,32 @@ export class PiWebMcpController {
         inputSchema: sanitizeInputSchema(rawTool.inputSchema),
         annotations: rawTool.annotations || {},
         source: rawTool.source || "",
-        origin: rawTool.origin || this.page.origin || "",
+        origin: rawTool.origin || nextPage.origin || "",
       };
       mapped.push(entry);
-      this.activeToolMap.set(safeName, entry);
+      session.activeToolMap.set(safeName, entry);
     }
 
-    this.exposedTools = mapped;
-    this._syncAgentToolsAndPrompt();
+    session.exposedTools = mapped;
+    this._bindActiveSession(session);
+
+    if (session.agent && !session.agent.state?.isStreaming) {
+      this._syncAgentToolsAndPrompt(session);
+    }
+    return { originChanged, originKey: nextOriginKey };
   }
 
   /**
    * Shared approval gate enforced for BOTH direct WebMCP tool calls and nested
    * WebMCP calls initiated from inside a `codemode` script.
    */
-  async _checkToolApproval(meta, { toolCallId, args, signal }) {
-    const origin = meta.origin || this.page?.origin || "";
+  async _checkToolApproval(session, meta, { toolCallId, args, signal }) {
+    const origin = meta.origin || session.page?.origin || "";
     const allowKey = `${origin}::${meta.name}`;
     const needsApproval = requiresToolApproval({
       policy: this.approvalPolicy,
       annotations: meta.annotations,
-      sessionAllowed: this.sessionAllowedTools.has(allowKey),
+      sessionAllowed: session.sessionAllowedTools.has(allowKey),
       alwaysAllowedTool: this.alwaysAllowedTools.has(allowKey),
       originDangerouslyAllowed: this.isOriginDangerouslyAllowed(origin),
     });
@@ -218,6 +278,7 @@ export class PiWebMcpController {
     }
 
     const decision = await this.onApprovalRequest({
+      originKey: session.originKey,
       toolCallId,
       safeName: meta.safeName,
       toolName: meta.name,
@@ -236,7 +297,7 @@ export class PiWebMcpController {
       return { allowed: true };
     }
     if (decision === "allow-session") {
-      this.sessionAllowedTools.add(allowKey);
+      session.sessionAllowedTools.add(allowKey);
       return { allowed: true };
     }
     if (decision === "allow-once") {
@@ -248,10 +309,10 @@ export class PiWebMcpController {
     };
   }
 
-  _buildCodemodeTool() {
-    const originLabel = this.page?.origin || "active tab";
-    const toolCount = this.exposedTools.length;
-    const previewNames = this.exposedTools
+  _buildCodemodeTool(session) {
+    const originLabel = session.page?.origin || "active tab";
+    const toolCount = session.exposedTools.length;
+    const previewNames = session.exposedTools
       .slice(0, 24)
       .map((t) => `tools.${t.safeName}`)
       .join(", ");
@@ -290,12 +351,13 @@ export class PiWebMcpController {
           throw new Error("codemode requires non-empty JavaScript in `code`.");
         }
 
-        const tabId = this.page?.tabId;
-        const expectedOrigin = this.page?.origin || "";
+        const tabId = session.page?.tabId;
+        const expectedOrigin = session.page?.origin || "";
 
         const outcome = await this.codemodeHost.run({
           code: rawCode,
-          toolsMeta: this.exposedTools.map((t) => ({
+          initialStore: session.codemodeStore,
+          toolsMeta: session.exposedTools.map((t) => ({
             safeName: t.safeName,
             name: t.name,
             description: t.description,
@@ -303,23 +365,23 @@ export class PiWebMcpController {
             annotations: t.annotations,
           })),
           namespaceInfo: {
-            origin: this.page?.origin || "",
-            url: this.page?.url || "",
-            title: this.page?.title || "",
-            discoverySource: this.page?.discoverySource || "none",
+            origin: session.page?.origin || "",
+            url: session.page?.url || "",
+            title: session.page?.title || "",
+            discoverySource: session.page?.discoverySource || "none",
           },
           signal,
           onToolCall: async ({ callId, toolName, args, signal: callSignal }) => {
             const meta =
-              this.activeToolMap.get(toolName) ||
-              this.exposedTools.find((t) => t.name === toolName || `webmcp__${t.safeName}` === toolName);
+              session.activeToolMap.get(toolName) ||
+              session.exposedTools.find((t) => t.name === toolName || `webmcp__${t.safeName}` === toolName);
             if (!meta) {
               throw new Error(
                 `Blocked by WebMCP sandbox: "${toolName}" is not an enabled WebMCP tool on this page.`
               );
             }
 
-            const approval = await this._checkToolApproval(meta, {
+            const approval = await this._checkToolApproval(session, meta, {
               toolCallId: `${toolCallId}/${callId}`,
               args,
               signal: callSignal,
@@ -329,6 +391,7 @@ export class PiWebMcpController {
             }
 
             this.onNestedToolEvent?.({
+              originKey: session.originKey,
               parentToolCallId: toolCallId,
               callId,
               toolName: meta.name,
@@ -349,6 +412,7 @@ export class PiWebMcpController {
             const durationMs = Math.round(performance.now() - t0);
 
             this.onNestedToolEvent?.({
+              originKey: session.originKey,
               parentToolCallId: toolCallId,
               callId,
               toolName: meta.name,
@@ -364,6 +428,10 @@ export class PiWebMcpController {
             return res.result;
           },
         });
+
+        if (outcome.ok && outcome.nextStore && typeof outcome.nextStore === "object") {
+          session.codemodeStore = outcome.nextStore;
+        }
 
         const formatted = formatCodemodeResult(outcome);
         const wrapped = wrapUntrustedToolResult({
@@ -390,11 +458,11 @@ export class PiWebMcpController {
     };
   }
 
-  _buildDirectTools() {
-    const tabId = this.page?.tabId;
-    const expectedOrigin = this.page?.origin || "";
+  _buildDirectTools(session) {
+    const tabId = session.page?.tabId;
+    const expectedOrigin = session.page?.origin || "";
 
-    return this.exposedTools.map((meta) => ({
+    return session.exposedTools.map((meta) => ({
       name: meta.safeName,
       label: meta.name,
       description: `[WebMCP on ${meta.origin || "active tab"}] ${meta.description}`,
@@ -461,35 +529,35 @@ export class PiWebMcpController {
     }));
   }
 
-  _buildAgentTools() {
+  _buildAgentTools(session = this._getActiveSession()) {
     const effectiveMode = this.codemodeHost ? this.codemodeMode : "off";
     const tools = [];
     if (effectiveMode !== "off") {
-      tools.push(this._buildCodemodeTool());
+      tools.push(this._buildCodemodeTool(session));
     }
     if (effectiveMode === "off" || effectiveMode === "on") {
-      tools.push(...this._buildDirectTools());
+      tools.push(...this._buildDirectTools(session));
     }
     return tools;
   }
 
-  _syncAgentToolsAndPrompt() {
-    if (!this.agent) return;
-    const nextTools = this._buildAgentTools();
-    const nextPrompt = buildWebMcpSystemPrompt(this.page, this.exposedTools, {
+  _syncAgentToolsAndPrompt(session = this._getActiveSession()) {
+    if (!session?.agent) return;
+    const nextTools = this._buildAgentTools(session);
+    const nextPrompt = buildWebMcpSystemPrompt(session.page, session.exposedTools, {
       codemodeMode: this.codemodeHost ? this.codemodeMode : "off",
     });
-    this.agent.state.tools = nextTools;
+    session.agent.state.tools = nextTools;
 
     // In @earendil-works/pi-agent-core, `state.systemPrompt` is a read-only getter
     // derived from the leading system message in `state.messages`.
     const sysMsg = createInitialSystemMessage(nextPrompt, nextTools.map(toToolDeclaration));
-    const existing = Array.isArray(this.agent.state.messages) ? this.agent.state.messages : [];
+    const existing = Array.isArray(session.agent.state.messages) ? session.agent.state.messages : [];
     const withoutLeadingSystem = existing[0]?.role === "system" ? existing.slice(1) : existing;
-    this.agent.state.messages = sysMsg ? [sysMsg, ...withoutLeadingSystem] : withoutLeadingSystem;
+    session.agent.state.messages = sysMsg ? [sysMsg, ...withoutLeadingSystem] : withoutLeadingSystem;
   }
 
-  _ensureAgent() {
+  _ensureAgent(session = this._getActiveSession()) {
     if (!this.model) {
       throw new Error("No model selected. Open Config to choose a provider and model.");
     }
@@ -499,18 +567,20 @@ export class PiWebMcpController {
       throw new Error(`Missing API key for ${providerMeta.name}. Add it in Config.`);
     }
 
-    if (!this.agent) {
-      this.agent = new Agent({
-        sessionId: this.sessionId,
+    if (!session.agent) {
+      session.agent = new Agent({
+        sessionId: session.sessionId,
         initialState: {
           model: this.model,
           thinkingLevel: this.thinkingLevel,
-          systemPrompt: buildWebMcpSystemPrompt(this.page, this.exposedTools, {
+          systemPrompt: buildWebMcpSystemPrompt(session.page, session.exposedTools, {
             codemodeMode: this.codemodeHost ? this.codemodeMode : "off",
           }),
-          tools: this._buildAgentTools(),
+          tools: this._buildAgentTools(session),
         },
         toolExecution: "sequential",
+        steeringMode: "all",
+        followUpMode: "one-at-a-time",
         streamFn: streamForModel,
         getApiKey: (provider) => this.getApiKey(provider),
         prepareRequest: () => ({
@@ -523,7 +593,7 @@ export class PiWebMcpController {
             return undefined;
           }
 
-          const meta = this.activeToolMap.get(toolCall.name);
+          const meta = session.activeToolMap.get(toolCall.name);
           if (!meta) {
             return {
               block: true,
@@ -531,7 +601,7 @@ export class PiWebMcpController {
             };
           }
 
-          const approval = await this._checkToolApproval(meta, {
+          const approval = await this._checkToolApproval(session, meta, {
             toolCallId: toolCall.id,
             args,
             signal,
@@ -543,42 +613,162 @@ export class PiWebMcpController {
         },
       });
 
-      this.unsubscribe = this.agent.subscribe((event) => {
-        this.onEvent?.(event);
+      session.unsubscribe = session.agent.subscribe((event) => {
+        if (event?.type === "message_start" && event.message?.role === "user") {
+          const consumed = this._consumeQueuedMessage(session, event.message);
+          if (consumed) {
+            this.onEvent?.({ ...event, queuedEntry: consumed }, session.originKey);
+            return;
+          }
+        }
+        this.onEvent?.(event, session.originKey);
       });
     } else {
-      this.agent.state.model = this.model;
-      this.agent.state.thinkingLevel = this.thinkingLevel;
-      this._syncAgentToolsAndPrompt();
+      session.agent.state.model = this.model;
+      session.agent.state.thinkingLevel = this.thinkingLevel;
+      this._syncAgentToolsAndPrompt(session);
     }
 
-    return this.agent;
+    if (session.originKey === this.activeOriginKey) {
+      this._bindActiveSession(session);
+    }
+
+    return session.agent;
+  }
+
+  _consumeQueuedMessage(session, message) {
+    const steerIdx = session.queuedSteering.findIndex((item) => item.message === message);
+    if (steerIdx !== -1) {
+      return session.queuedSteering.splice(steerIdx, 1)[0];
+    }
+    const followIdx = session.queuedFollowUps.findIndex((item) => item.message === message);
+    if (followIdx !== -1) {
+      return session.queuedFollowUps.splice(followIdx, 1)[0];
+    }
+    return null;
+  }
+
+  _resyncAgentQueues(session) {
+    if (!session?.agent) return;
+    session.agent.clearSteeringQueue();
+    for (const item of session.queuedSteering) {
+      session.agent.steer(item.message);
+    }
+    session.agent.clearFollowUpQueue();
+    for (const item of session.queuedFollowUps) {
+      session.agent.followUp(item.message);
+    }
   }
 
   get isStreaming() {
-    return Boolean(this.agent?.state?.isStreaming);
+    return Boolean(this._getActiveSession().agent?.state?.isStreaming);
+  }
+
+  getQueuedMessages(originKey = this.activeOriginKey) {
+    const session = this._getOrCreateSession(originKey);
+    return [...session.queuedSteering, ...session.queuedFollowUps];
+  }
+
+  hasFollowUpQueue(originKey = this.activeOriginKey) {
+    const session = this._getOrCreateSession(originKey);
+    return session.queuedFollowUps.length > 0;
+  }
+
+  queueFollowUp(text, originKey = this.activeOriginKey) {
+    const clean = String(text || "").trim();
+    if (!clean) return null;
+    const session = this._getOrCreateSession(originKey);
+    const agent = this._ensureAgent(session);
+    const entry = {
+      id: `q_${++queueEntryCounter}`,
+      kind: "followUp",
+      text: clean,
+      message: {
+        role: "user",
+        content: [{ type: "text", text: clean }],
+        timestamp: Date.now(),
+      },
+    };
+    session.queuedFollowUps.push(entry);
+    agent.followUp(entry.message);
+    return entry;
+  }
+
+  promoteQueuedToGuidance(originKey = this.activeOriginKey) {
+    const session = this._getOrCreateSession(originKey);
+    if (session.queuedFollowUps.length === 0) return [];
+    const promoted = session.queuedFollowUps.splice(0).map((item) => ({
+      ...item,
+      kind: "guidance",
+    }));
+    session.queuedSteering.push(...promoted);
+    this._resyncAgentQueues(session);
+    return promoted;
+  }
+
+  removeQueuedMessage(id, originKey = this.activeOriginKey) {
+    const session = this._getOrCreateSession(originKey);
+    const before = session.queuedSteering.length + session.queuedFollowUps.length;
+    session.queuedSteering = session.queuedSteering.filter((item) => item.id !== id);
+    session.queuedFollowUps = session.queuedFollowUps.filter((item) => item.id !== id);
+    const after = session.queuedSteering.length + session.queuedFollowUps.length;
+    if (before !== after) {
+      this._resyncAgentQueues(session);
+      return true;
+    }
+    return false;
+  }
+
+  async flushIdleQueueIfNeeded(originKey = this.activeOriginKey) {
+    const session = this._getOrCreateSession(originKey);
+    if (session.agent?.state?.isStreaming) return false;
+    const pending = [...session.queuedSteering, ...session.queuedFollowUps];
+    if (pending.length === 0) return false;
+    session.agent?.clearAllQueues();
+    const agent = this._ensureAgent(session);
+    this._syncAgentToolsAndPrompt(session);
+    await agent.prompt(pending.map((item) => item.message));
+    return true;
   }
 
   async prompt(text) {
     const clean = String(text || "").trim();
     if (!clean) return;
-    const agent = this._ensureAgent();
-    this._syncAgentToolsAndPrompt();
+    const session = this._getActiveSession();
+    const agent = this._ensureAgent(session);
+    this._syncAgentToolsAndPrompt(session);
     await agent.prompt(clean);
   }
 
   abort() {
-    this.agent?.abort();
+    const session = this._getActiveSession();
+    session.queuedFollowUps = [];
+    session.queuedSteering = [];
+    session.agent?.clearAllQueues();
+    session.agent?.abort();
   }
 
-  resetSession() {
-    this.agent?.abort();
-    this.codemodeHost?.resetStore();
-    if (this.agent) {
-      this.agent.reset();
-      this.sessionId = createSessionId();
-      this.agent.sessionId = this.sessionId;
-      this._syncAgentToolsAndPrompt();
+  resetSession(originKey = this.activeOriginKey) {
+    const session = this._getOrCreateSession(originKey);
+    session.queuedFollowUps = [];
+    session.queuedSteering = [];
+    session.codemodeStore = {};
+    session.sessionId = createSessionId();
+    if (session.agent) {
+      session.agent.clearAllQueues();
+      if (session.agent.state?.isStreaming) {
+        session.unsubscribe?.();
+        session.unsubscribe = null;
+        session.agent.abort();
+        session.agent = null;
+      } else {
+        session.agent.reset();
+        session.agent.sessionId = session.sessionId;
+        this._syncAgentToolsAndPrompt(session);
+      }
+    }
+    if (session.originKey === this.activeOriginKey) {
+      this._bindActiveSession(session);
     }
   }
 }

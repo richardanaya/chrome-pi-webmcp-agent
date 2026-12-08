@@ -16,10 +16,16 @@ function isInspectableUrl(url) {
   return !RESTRICTED_PREFIXES.some((prefix) => url.startsWith(prefix));
 }
 
-async function getActiveTab() {
-  let tabs = await chrome.tabs.query({ active: true, lastFocusedWindow: true });
+async function getActiveTab(windowId) {
+  let tabs = [];
+  if (typeof windowId === "number" && windowId >= 0) {
+    tabs = await chrome.tabs.query({ active: true, windowId }).catch(() => []);
+  }
   if (!tabs.length) {
-    tabs = await chrome.tabs.query({ active: true, currentWindow: true });
+    tabs = await chrome.tabs.query({ active: true, lastFocusedWindow: true }).catch(() => []);
+  }
+  if (!tabs.length) {
+    tabs = await chrome.tabs.query({ active: true, currentWindow: true }).catch(() => []);
   }
   return tabs[0] || null;
 }
@@ -140,95 +146,122 @@ async function updateBadgeForTab(tabId, count) {
   }
 }
 
-async function inspectTab(tabId) {
+const inFlightInspections = new Map();
+
+async function inspectTab(tabId, windowId) {
   let tab;
   try {
-    tab = tabId ? await chrome.tabs.get(tabId) : await getActiveTab();
+    tab = tabId ? await chrome.tabs.get(tabId) : await getActiveTab(windowId);
   } catch {
-    return {
-      ok: false,
-      restricted: true,
-      page: { tabId: null, url: "", origin: "", title: "", discoverySource: "none" },
-      tools: [],
-      error: "No active browser tab found.",
-    };
+    tab = await getActiveTab(windowId);
   }
 
   if (!tab || !tab.id) {
     return {
       ok: false,
       restricted: true,
-      page: { tabId: null, url: "", origin: "", title: "", discoverySource: "none" },
+      page: { tabId: null, windowId: null, url: "", origin: "", title: "", discoverySource: "none" },
       tools: [],
       error: "No active browser tab found.",
     };
   }
 
-  if (!isInspectableUrl(tab.url)) {
-    await updateBadgeForTab(tab.id, 0);
-    return {
-      ok: true,
-      restricted: true,
-      page: {
-        tabId: tab.id,
-        url: tab.url || "",
-        origin: "",
-        title: tab.title || "Restricted browser page",
-        discoverySource: "restricted",
-      },
-      capabilities: {
-        documentModelContext: false,
-        nativeWebMcp: false,
-        polyfillWebMcp: false,
-        navigatorModelContextTesting: false,
-        navigatorModelContext: false,
-        isSecureContext: false,
-      },
-      tools: [],
-    };
+  const existing = inFlightInspections.get(tab.id);
+  if (existing) {
+    return existing;
   }
 
-  try {
-    const results = await chrome.scripting.executeScript({
-      target: { tabId: tab.id },
-      world: "MAIN",
-      func: discoverWebMcpToolsInPage,
-    });
-    const payload = results?.[0]?.result;
-    if (!payload) {
-      throw new Error("Could not read WebMCP context from page");
+  const run = (async () => {
+    const effectiveUrl = tab.url || tab.pendingUrl || "";
+
+    if (!isInspectableUrl(effectiveUrl)) {
+      await updateBadgeForTab(tab.id, 0);
+      return {
+        ok: true,
+        restricted: true,
+        page: {
+          tabId: tab.id,
+          windowId: tab.windowId ?? null,
+          url: effectiveUrl,
+          origin: "",
+          title: tab.title || "Restricted browser page",
+          discoverySource: "restricted",
+          theme: { themeColor: "", colorScheme: "" },
+        },
+        capabilities: {
+          documentModelContext: false,
+          nativeWebMcp: false,
+          polyfillWebMcp: false,
+          navigatorModelContextTesting: false,
+          navigatorModelContext: false,
+          isSecureContext: false,
+        },
+        tools: [],
+      };
     }
 
-    await updateBadgeForTab(tab.id, payload.tools.length);
+    try {
+      const results = await chrome.scripting.executeScript({
+        target: { tabId: tab.id },
+        world: "MAIN",
+        func: discoverWebMcpToolsInPage,
+      });
+      const payload = results?.[0]?.result;
+      if (!payload) {
+        throw new Error("Could not read WebMCP context from page");
+      }
 
-    return {
-      ok: true,
-      restricted: false,
-      page: {
-        tabId: tab.id,
-        url: payload.url || tab.url || "",
-        origin: payload.origin || "",
-        title: payload.title || tab.title || "",
-        discoverySource: payload.discoverySource || "none",
-      },
-      capabilities: payload.capabilities || {},
-      tools: payload.tools || [],
-    };
-  } catch (err) {
-    await updateBadgeForTab(tab.id, 0);
-    return {
-      ok: false,
-      restricted: false,
-      page: {
-        tabId: tab.id,
-        url: tab.url || "",
-        origin: "",
-        title: tab.title || "",
-        discoverySource: "error",
-      },
-      tools: [],
-      error: err?.message || "Failed to inspect tab",
-    };
+      await updateBadgeForTab(tab.id, payload.tools.length);
+
+      return {
+        ok: true,
+        restricted: false,
+        page: {
+          tabId: tab.id,
+          windowId: tab.windowId ?? null,
+          url: payload.url || effectiveUrl,
+          origin: payload.origin || "",
+          title: payload.title || tab.title || "",
+          discoverySource: payload.discoverySource || "none",
+          theme: payload.theme || { themeColor: "", colorScheme: "" },
+        },
+        capabilities: payload.capabilities || {},
+        tools: payload.tools || [],
+      };
+    } catch (err) {
+      await updateBadgeForTab(tab.id, 0);
+      let fallbackOrigin = "";
+      try {
+        fallbackOrigin = effectiveUrl ? new URL(effectiveUrl).origin : "";
+      } catch {
+        fallbackOrigin = "";
+      }
+      return {
+        ok: false,
+        restricted: false,
+        loading: tab.status === "loading" || Boolean(tab.discarded),
+        page: {
+          tabId: tab.id,
+          windowId: tab.windowId ?? null,
+          url: effectiveUrl,
+          origin: fallbackOrigin,
+          title: tab.title || "",
+          discoverySource: "error",
+          theme: { themeColor: "", colorScheme: "" },
+        },
+        tools: [],
+        error: err?.message || "Failed to inspect tab",
+      };
+    }
+  })();
+
+  inFlightInspections.set(tab.id, run);
+  try {
+    return await run;
+  } finally {
+    if (inFlightInspections.get(tab.id) === run) {
+      inFlightInspections.delete(tab.id);
+    }
   }
 }
 
@@ -271,22 +304,34 @@ async function executeToolOnTab({ tabId, expectedOrigin, toolName, args, source 
   }
 }
 
-function notifySidePanelTabChanged(tabId) {
-  chrome.runtime.sendMessage({ type: "TAB_CONTEXT_CHANGED", tabId }).catch(() => {});
+function notifySidePanelTabChanged(tabId, windowId, snapshot) {
+  chrome.runtime
+    .sendMessage({
+      type: "TAB_CONTEXT_CHANGED",
+      tabId,
+      windowId: windowId ?? snapshot?.page?.windowId ?? null,
+      snapshot: snapshot || null,
+    })
+    .catch(() => {});
 }
 
 // Open side panel when extension toolbar icon is clicked
 chrome.sidePanel.setPanelBehavior({ openPanelOnActionClick: true }).catch(() => {});
 
-chrome.tabs.onActivated.addListener(({ tabId }) => {
-  inspectTab(tabId).catch(() => {});
-  notifySidePanelTabChanged(tabId);
+chrome.tabs.onActivated.addListener(({ tabId, windowId }) => {
+  inspectTab(tabId, windowId)
+    .then((snapshot) => notifySidePanelTabChanged(tabId, windowId, snapshot))
+    .catch(() => notifySidePanelTabChanged(tabId, windowId, null));
 });
 
 chrome.tabs.onUpdated.addListener((tabId, changeInfo, tab) => {
-  if (tab.active && (changeInfo.status === "complete" || changeInfo.url)) {
-    inspectTab(tabId).catch(() => {});
-    notifySidePanelTabChanged(tabId);
+  if (
+    tab.active &&
+    (changeInfo.status === "complete" || changeInfo.url || changeInfo.discarded === false)
+  ) {
+    inspectTab(tabId, tab.windowId)
+      .then((snapshot) => notifySidePanelTabChanged(tabId, tab.windowId, snapshot))
+      .catch(() => notifySidePanelTabChanged(tabId, tab.windowId, null));
   }
 });
 
@@ -296,17 +341,29 @@ chrome.runtime.onMessage.addListener((message, sender, sendResponse) => {
     return false;
   }
 
-  // Passive signal from our isolated content script when a webpage dynamically registers WebMCP tools
-  if (message?.type === "PAGE_TOOLS_CHANGED" && sender.tab?.id) {
+  // Passive signals from our isolated content script when a webpage dynamically updates WebMCP tools or theme metadata
+  if ((message?.type === "PAGE_TOOLS_CHANGED" || message?.type === "PAGE_THEME_CHANGED") && sender.tab?.id) {
     if (sender.tab.active) {
-      inspectTab(sender.tab.id).then(() => notifySidePanelTabChanged(sender.tab.id)).catch(() => {});
+      inspectTab(sender.tab.id, sender.tab.windowId)
+        .then((snapshot) => notifySidePanelTabChanged(sender.tab.id, sender.tab.windowId, snapshot))
+        .catch(() => {});
     }
     sendResponse({ ok: true });
     return false;
   }
 
   if (message?.type === "INSPECT_ACTIVE_TAB") {
-    inspectTab(message.tabId).then(sendResponse);
+    inspectTab(message.tabId, message.windowId)
+      .then(sendResponse)
+      .catch((err) =>
+        sendResponse({
+          ok: false,
+          restricted: false,
+          page: { tabId: message.tabId ?? null, windowId: message.windowId ?? null, url: "", origin: "", title: "", discoverySource: "error" },
+          tools: [],
+          error: err?.message || "Failed to inspect tab",
+        })
+      );
     return true;
   }
 
@@ -317,7 +374,14 @@ chrome.runtime.onMessage.addListener((message, sender, sendResponse) => {
       toolName: message.toolName,
       args: message.args,
       source: message.source,
-    }).then(sendResponse);
+    })
+      .then(sendResponse)
+      .catch((err) =>
+        sendResponse({
+          ok: false,
+          error: err?.message || "Tool execution failed",
+        })
+      );
     return true;
   }
 

@@ -129,12 +129,14 @@ export class CodemodeSandboxHost {
   /**
    * Executes a codemode JavaScript snippet inside the opaque-origin MV3 sandbox.
    */
-  async run({ code, toolsMeta, namespaceInfo, onToolCall, signal }) {
+  async run({ code, toolsMeta, namespaceInfo, initialStore, onToolCall, signal }) {
     const { code: cleanCode, timeoutMs, maxOutputChars } = parseCodemodeOptions(code);
     const iframe = await this._ensureIframe();
     const channel = new MessageChannel();
     const hostPort = channel.port1;
     const sandboxPort = channel.port2;
+    const storeInput =
+      initialStore && typeof initialStore === "object" ? initialStore : this.sessionStore;
 
     return new Promise((resolve) => {
       let settled = false;
@@ -153,7 +155,12 @@ export class CodemodeSandboxHost {
         if (recycleSandbox) {
           this._destroyIframe();
         }
-        if (outcome.ok && outcome.nextStore && typeof outcome.nextStore === "object") {
+        if (
+          initialStore === undefined &&
+          outcome.ok &&
+          outcome.nextStore &&
+          typeof outcome.nextStore === "object"
+        ) {
           this.sessionStore = outcome.nextStore;
         }
         resolve({ ...outcome, nestedCalls, maxOutputChars });
@@ -250,7 +257,7 @@ export class CodemodeSandboxHost {
           code: cleanCode,
           toolsMeta,
           namespaceInfo,
-          initialStore: this.sessionStore,
+          initialStore: storeInput,
         },
         "*",
         [sandboxPort]

@@ -8,6 +8,7 @@ import {
   PROVIDER_CATALOG,
 } from "./pi-agent-controller.js";
 import { renderSafeMarkdown } from "./safe-markdown.js";
+import { deriveAdaptiveThemePalette } from "./site-theme.js";
 import {
   getSubscriptionMeta,
   isCredentialFresh,
@@ -44,12 +45,15 @@ const el = {
   viewTools: document.getElementById("view-tools"),
   viewConfig: document.getElementById("view-config"),
 
+  chatModelDot: document.getElementById("chat-model-dot"),
+  chatModelSelect: document.getElementById("chat-model-select"),
   chatFeed: document.getElementById("chat-feed"),
   chatForm: document.getElementById("chat-form"),
   chatInput: document.getElementById("chat-input"),
   btnSend: document.getElementById("btn-send"),
   iconSend: document.getElementById("icon-send"),
   iconStop: document.getElementById("icon-stop"),
+  composerQueue: document.getElementById("composer-queue"),
   composerStatus: document.getElementById("composer-status"),
 
   toolsSearch: document.getElementById("tools-search"),
@@ -108,8 +112,10 @@ const el = {
 
 // Application State
 const state = {
+  windowId: null,
+  activeOriginKey: "__none__",
   activeTab: "chat",
-  page: { tabId: null, url: "", origin: "", title: "", discoverySource: "none" },
+  page: { tabId: null, windowId: null, url: "", origin: "", title: "", discoverySource: "none" },
   restricted: false,
   tools: [],
   disabledToolNames: new Set(), // per-origin paused tool names
@@ -134,9 +140,7 @@ const state = {
   keys: {}, // { [providerId]: string }
   credentials: {}, // { [providerId]: { type: "oauth", access, refresh, expires, ... } }
   login: null, // { providerId, flow, url, busy }
-  hasUserSentMessage: false,
-  currentAssistantTurn: null, // live DOM handles for active streaming turn
-  toolCardMap: new Map(), // toolCallId -> { card, statusEl, bodyEl }
+  chatSessions: new Map(), // originKey -> { originKey, container, hasUserSentMessage, currentAssistantTurn, toolCardMap, scrollTop }
 };
 
 let toastTimer = null;
@@ -379,43 +383,223 @@ function getEnabledTools() {
   return state.tools.filter((t) => !state.disabledToolNames.has(t.name));
 }
 
-let retryInspectTimer = null;
+let appliedThemeVarNames = [];
 
-async function inspectActiveTab({ isRetry = false } = {}) {
+function applySiteTheme(theme) {
+  const root = document.documentElement;
+  const prefersLight =
+    typeof window.matchMedia === "function" &&
+    window.matchMedia("(prefers-color-scheme: light)").matches;
+
+  const palette = state.restricted
+    ? null
+    : deriveAdaptiveThemePalette({
+        themeColor: theme?.themeColor || "",
+        colorScheme: theme?.colorScheme || "",
+        prefersLight,
+      });
+
+  if (!palette) {
+    for (const key of appliedThemeVarNames) {
+      root.style.removeProperty(key);
+    }
+    appliedThemeVarNames = [];
+    root.style.removeProperty("color-scheme");
+    root.dataset.themeMode = "dark";
+    return;
+  }
+
+  const nextKeys = Object.keys(palette.vars);
+  for (const key of appliedThemeVarNames) {
+    if (!(key in palette.vars)) {
+      root.style.removeProperty(key);
+    }
+  }
+  for (const [key, value] of Object.entries(palette.vars)) {
+    root.style.setProperty(key, value);
+  }
+  root.style.colorScheme = palette.mode;
+  root.dataset.themeMode = palette.mode;
+  appliedThemeVarNames = nextKeys;
+}
+
+let retryInspectTimer = null;
+let inspectSeq = 0;
+
+async function ensureOwnWindowId() {
+  if (typeof state.windowId === "number") return state.windowId;
+  try {
+    const win = await chrome.windows.getCurrent();
+    if (typeof win?.id === "number") {
+      state.windowId = win.id;
+    }
+  } catch {
+    // Ignore if windows API unavailable
+  }
+  return state.windowId;
+}
+
+async function getOwnWindowActiveTab() {
+  try {
+    const windowId = await ensureOwnWindowId();
+    let tabs = [];
+    if (typeof windowId === "number") {
+      tabs = await chrome.tabs.query({ active: true, windowId });
+    }
+    if (!tabs.length) {
+      tabs = await chrome.tabs.query({ active: true, currentWindow: true });
+    }
+    return tabs[0] || null;
+  } catch {
+    return null;
+  }
+}
+
+function normalizeOriginKey(origin) {
+  return origin && typeof origin === "string" ? origin : "__none__";
+}
+
+function getChatSession(originKey = state.activeOriginKey) {
+  const key = normalizeOriginKey(originKey);
+  let session = state.chatSessions.get(key);
+  if (!session) {
+    const container = document.createElement("div");
+    container.className = "chat-origin-feed hidden";
+    container.dataset.origin = key;
+    session = {
+      originKey: key,
+      container,
+      hasUserSentMessage: false,
+      currentAssistantTurn: null,
+      toolCardMap: new Map(),
+      scrollTop: 0,
+    };
+    state.chatSessions.set(key, session);
+  }
+  return session;
+}
+
+function activateOriginChatView(nextOriginKey) {
+  const key = normalizeOriginKey(nextOriginKey);
+  const prevKey = state.activeOriginKey;
+  if (prevKey !== key && state.chatSessions.has(prevKey)) {
+    const prevSession = state.chatSessions.get(prevKey);
+    prevSession.scrollTop = el.chatFeed.scrollTop;
+    prevSession.container.classList.add("hidden");
+  }
+
+  state.activeOriginKey = key;
+  const session = getChatSession(key);
+  if (session.container.parentNode !== el.chatFeed) {
+    el.chatFeed.appendChild(session.container);
+  }
+  session.container.classList.remove("hidden");
+  renderEmptyStateIfNeeded(key);
+  el.chatFeed.scrollTop = session.scrollTop;
+  setComposerStreamingState(piController.isStreaming);
+  renderComposerQueue();
+}
+
+function resetChatView({ toast = false } = {}) {
+  const key = state.activeOriginKey;
+  piController.resetSession(key);
+  const session = getChatSession(key);
+  session.hasUserSentMessage = false;
+  session.currentAssistantTurn = null;
+  session.toolCardMap.clear();
+  session.scrollTop = 0;
+  session.container.textContent = "";
+  setComposerStreamingState(false);
+  renderComposerQueue();
+  renderEmptyStateIfNeeded(key);
+  if (toast) showToast("New chat", "success");
+}
+
+function applyInspectionResult(res, { isRetry = false, retryCount = 0 } = {}) {
+  const prevOriginKey = state.activeOriginKey;
+  state.restricted = Boolean(res?.restricted);
+  state.page = res?.page || { tabId: null, windowId: null, url: "", origin: "", title: "", discoverySource: "none" };
+  state.tools = Array.isArray(res?.tools) ? res.tools : [];
+
+  const isTransientError = !res?.ok && state.page.discoverySource === "error";
+  const nextOriginKey = state.restricted ? "__none__" : normalizeOriginKey(state.page.origin || "");
+  const originChanged = !isTransientError && prevOriginKey !== nextOriginKey;
+
+  if (originChanged) {
+    state.disabledToolNames.clear();
+    state.expandedTools.clear();
+  }
+
+  applySiteTheme(state.page?.theme);
+  syncToolsToPi();
+  if (!isTransientError) {
+    activateOriginChatView(nextOriginKey);
+  }
+
+  renderPageStrip();
+  renderToolsList();
+  renderEmptyStateIfNeeded();
+  updateModelBar();
+  renderSitePermissionsUI();
+
+  // Retry cleanly if the tab was still waking up / loading or is a late-initializing SPA
+  if (!res?.ok && !state.restricted && state.page.tabId && retryCount < 2) {
+    retryInspectTimer = setTimeout(() => {
+      inspectActiveTab({ tabId: state.page.tabId, isRetry: true, retryCount: retryCount + 1 });
+    }, 550);
+  } else if (!isRetry && !state.restricted && state.tools.length === 0 && state.page.tabId) {
+    retryInspectTimer = setTimeout(() => {
+      inspectActiveTab({ tabId: state.page.tabId, isRetry: true, retryCount: retryCount + 1 });
+    }, 1500);
+  }
+}
+
+async function inspectActiveTab({ tabId = null, isRetry = false, retryCount = 0, snapshot = null } = {}) {
   if (!isRetry) {
     clearTimeout(retryInspectTimer);
     retryInspectTimer = null;
   }
+  const seq = ++inspectSeq;
   try {
-    const res = await chrome.runtime.sendMessage({ type: "INSPECT_ACTIVE_TAB" });
-    const prevOrigin = state.page?.origin || "";
-    state.restricted = Boolean(res?.restricted);
-    state.page = res?.page || { tabId: null, url: "", origin: "", title: "", discoverySource: "none" };
-    state.tools = Array.isArray(res?.tools) ? res.tools : [];
+    const windowId = await ensureOwnWindowId();
 
-    // Clear per-tab disabled tool overrides if navigating to a new origin
-    if (prevOrigin && state.page.origin && prevOrigin !== state.page.origin) {
-      state.disabledToolNames.clear();
-      state.expandedTools.clear();
+    // If background pushed a fresh snapshot for our window's active tab, apply it directly
+    if (snapshot && snapshot.page) {
+      const activeTab = await getOwnWindowActiveTab();
+      if (seq !== inspectSeq) return;
+      if (!activeTab || activeTab.id === snapshot.page.tabId) {
+        applyInspectionResult(snapshot, { isRetry, retryCount });
+        return;
+      }
+      tabId = activeTab.id;
     }
 
-    syncToolsToPi();
-    renderPageStrip();
-    renderToolsList();
-    renderEmptyStateIfNeeded();
-    updateModelBar();
-    renderSitePermissionsUI();
-
-    // Catch late-initializing SPAs / 3D WebMCP apps that register tools 1-2s after load
-    if (!isRetry && !state.restricted && state.tools.length === 0 && state.page.tabId) {
-      retryInspectTimer = setTimeout(() => {
-        inspectActiveTab({ isRetry: true });
-      }, 1500);
+    let targetTabId = tabId;
+    if (!targetTabId) {
+      const activeTab = await getOwnWindowActiveTab();
+      if (seq !== inspectSeq) return;
+      targetTabId = activeTab?.id ?? null;
     }
+
+    const res = await chrome.runtime.sendMessage({
+      type: "INSPECT_ACTIVE_TAB",
+      tabId: targetTabId,
+      windowId,
+    });
+    if (seq !== inspectSeq) return;
+
+    applyInspectionResult(res, { isRetry, retryCount });
   } catch (err) {
+    if (seq !== inspectSeq) return;
     el.pageOrigin.textContent = "Unable to inspect tab";
     el.pageDot.className = "status-dot warn";
-    showToast(err?.message || "Failed to inspect active tab", "error");
+    if (!isRetry && retryCount < 2) {
+      retryInspectTimer = setTimeout(() => {
+        inspectActiveTab({ tabId, isRetry: true, retryCount: retryCount + 1 });
+      }, 600);
+    } else if (!isRetry) {
+      showToast(err?.message || "Failed to inspect active tab", "error");
+    }
   }
 }
 
@@ -459,6 +643,38 @@ function updateModelBar() {
   const ready = isModelConfiguredAndReady();
   const model = piController.model;
   el.tabConfigDot.classList.toggle("hidden", ready);
+
+  // Chat header model dropdown
+  el.chatModelDot.className = `status-dot ${ready ? "live" : "idle"}`;
+  el.chatModelSelect.textContent = "";
+
+  if (state.config.provider === "custom") {
+    const opt = document.createElement("option");
+    opt.value = state.config.custom.modelId || "__custom__";
+    opt.textContent = state.config.custom.modelId || "Custom model";
+    el.chatModelSelect.appendChild(opt);
+  } else {
+    const models = getModelsForProvider(state.config.provider);
+    for (const m of models) {
+      const opt = document.createElement("option");
+      opt.value = m.id;
+      opt.textContent = m.name || m.id;
+      el.chatModelSelect.appendChild(opt);
+    }
+    const activeId = model?.id || state.config.modelId;
+    if (activeId && models.some((m) => m.id === activeId)) {
+      el.chatModelSelect.value = activeId;
+    }
+  }
+
+  const cfgOpt = document.createElement("option");
+  cfgOpt.value = "__open_config__";
+  cfgOpt.textContent = ready ? "Configure provider…" : "Configure model & key…";
+  el.chatModelSelect.appendChild(cfgOpt);
+
+  if (!ready && el.chatModelSelect.options.length === 1) {
+    el.chatModelSelect.value = "__open_config__";
+  }
 
   // Thinking level selector (Config tab)
   const levels = model ? getSupportedThinkingLevels(model) : ["off"];
@@ -574,13 +790,15 @@ function renderSitePermissionsUI() {
 }
 
 // UI Rendering: Chat & Streaming
-function scrollChatToBottom() {
+function scrollChatToBottom(originKey = state.activeOriginKey) {
+  if (normalizeOriginKey(originKey) !== state.activeOriginKey) return;
   el.chatFeed.scrollTop = el.chatFeed.scrollHeight;
 }
 
-function renderEmptyStateIfNeeded() {
-  if (state.hasUserSentMessage) return;
-  el.chatFeed.textContent = "";
+function renderEmptyStateIfNeeded(originKey = state.activeOriginKey) {
+  const session = getChatSession(originKey);
+  if (session.hasUserSentMessage) return;
+  session.container.textContent = "";
 
   const ready = isModelConfiguredAndReady();
   const card = document.createElement("div");
@@ -605,22 +823,24 @@ function renderEmptyStateIfNeeded() {
     card.append(desc);
   }
 
-  el.chatFeed.appendChild(card);
+  session.container.appendChild(card);
 }
 
-function appendUserMessage(text) {
-  if (!state.hasUserSentMessage) {
-    state.hasUserSentMessage = true;
-    el.chatFeed.textContent = "";
+function appendUserMessage(text, originKey = state.activeOriginKey) {
+  const session = getChatSession(originKey);
+  if (!session.hasUserSentMessage) {
+    session.hasUserSentMessage = true;
+    session.container.textContent = "";
   }
   const bubble = document.createElement("div");
   bubble.className = "msg msg-user";
   bubble.textContent = text;
-  el.chatFeed.appendChild(bubble);
-  scrollChatToBottom();
+  session.container.appendChild(bubble);
+  scrollChatToBottom(session.originKey);
 }
 
-function createAssistantTurnView() {
+function createAssistantTurnView(originKey = state.activeOriginKey) {
+  const session = getChatSession(originKey);
   const wrap = document.createElement("div");
   wrap.className = "msg msg-assistant";
 
@@ -656,8 +876,8 @@ function createAssistantTurnView() {
   usageEl.className = "msg-usage hidden";
 
   wrap.append(head, toolsContainer, body, errorBox, usageEl);
-  el.chatFeed.appendChild(wrap);
-  scrollChatToBottom();
+  session.container.appendChild(wrap);
+  scrollChatToBottom(session.originKey);
 
   return {
     wrap,
@@ -709,13 +929,14 @@ function updateToolCardHeader(entry) {
 }
 
 function handleNestedToolEvent(nested) {
-  const entry = state.toolCardMap.get(nested.parentToolCallId);
+  const session = getChatSession(nested.originKey);
+  const entry = session.toolCardMap.get(nested.parentToolCallId);
   if (!entry) return;
   if (!entry.nestedCalls) entry.nestedCalls = new Map();
   entry.nestedCalls.set(nested.callId, nested);
   updateToolCardHeader(entry);
   renderToolCardBody(entry);
-  scrollChatToBottom();
+  scrollChatToBottom(session.originKey);
 }
 
 function renderToolCardBody(entry) {
@@ -780,12 +1001,17 @@ function renderToolCardBody(entry) {
   }
 }
 
-function createOrUpdateToolCard(toolCallId, { toolName, args, status, result, isError, durationMs, nestedCalls }) {
-  const turn = state.currentAssistantTurn || createAssistantTurnView();
-  state.currentAssistantTurn = turn;
+function createOrUpdateToolCard(
+  toolCallId,
+  { toolName, args, status, result, isError, durationMs, nestedCalls },
+  originKey = state.activeOriginKey
+) {
+  const session = getChatSession(originKey);
+  const turn = session.currentAssistantTurn || createAssistantTurnView(session.originKey);
+  session.currentAssistantTurn = turn;
   const isCodemode = toolName === "codemode";
 
-  let entry = state.toolCardMap.get(toolCallId);
+  let entry = session.toolCardMap.get(toolCallId);
   if (!entry) {
     const card = document.createElement("details");
     card.className = "tool-call-card running";
@@ -836,7 +1062,7 @@ function createOrUpdateToolCard(toolCallId, { toolName, args, status, result, is
       isCodemode,
       nestedCalls: new Map(),
     };
-    state.toolCardMap.set(toolCallId, entry);
+    session.toolCardMap.set(toolCallId, entry);
   }
 
   if (toolName && !entry.isCodemode) entry.rawName = toolName;
@@ -859,16 +1085,17 @@ function createOrUpdateToolCard(toolCallId, { toolName, args, status, result, is
 
   updateToolCardHeader(entry);
   renderToolCardBody(entry);
-  scrollChatToBottom();
+  scrollChatToBottom(session.originKey);
 }
 
 /**
  * Inline Human-in-the-Loop Security Approval Card rendered directly in the Chat stream.
  */
-function requestInlineApproval({ toolName, origin, annotations, args, signal }) {
+function requestInlineApproval({ originKey, toolName, origin, annotations, args, signal }) {
   return new Promise((resolve) => {
-    const turn = state.currentAssistantTurn || createAssistantTurnView();
-    state.currentAssistantTurn = turn;
+    const session = getChatSession(originKey || origin);
+    const turn = session.currentAssistantTurn || createAssistantTurnView(session.originKey);
+    session.currentAssistantTurn = turn;
 
     const card = document.createElement("div");
     card.className = "approval-card";
@@ -974,19 +1201,70 @@ function requestInlineApproval({ toolName, origin, annotations, args, signal }) 
     card.append(head, pills, argPre, actions);
     turn.toolsContainer.appendChild(card);
 
-    el.composerStatus.textContent = `Approval required: ${toolName}`;
-    el.composerStatus.classList.remove("hidden");
-    scrollChatToBottom();
+    if (session.originKey === state.activeOriginKey) {
+      el.composerStatus.textContent = `Approval required: ${toolName}`;
+      el.composerStatus.classList.remove("hidden");
+    }
+    scrollChatToBottom(session.originKey);
   });
 }
 
 function setComposerStreamingState(streaming) {
-  el.btnSend.classList.toggle("streaming", streaming);
-  el.iconSend.classList.toggle("hidden", streaming);
-  el.iconStop.classList.toggle("hidden", !streaming);
-  el.btnSend.title = streaming ? "Stop" : "Send";
+  const hasDraft = el.chatInput.value.trim().length > 0;
+  const showStop = streaming && !hasDraft;
+  el.btnSend.classList.toggle("streaming", showStop);
+  el.iconSend.classList.toggle("hidden", showStop);
+  el.iconStop.classList.toggle("hidden", !showStop);
+  el.btnSend.title = showStop ? "Stop" : streaming ? "Queue message" : "Send";
   el.composerStatus.textContent = streaming ? `Streaming (${piController.model?.id || "pi"})…` : "";
   el.composerStatus.classList.toggle("hidden", !streaming);
+}
+
+function renderComposerQueue() {
+  const items = piController.getQueuedMessages(state.activeOriginKey);
+  el.composerQueue.textContent = "";
+  if (items.length === 0) {
+    el.composerQueue.classList.add("hidden");
+    return;
+  }
+  el.composerQueue.classList.remove("hidden");
+
+  const hasFollowUps = items.some((item) => item.kind === "followUp");
+  const head = document.createElement("div");
+  head.className = "queue-head";
+  const countSpan = document.createElement("span");
+  countSpan.textContent = `${items.length} queued`;
+  const hintSpan = document.createElement("span");
+  hintSpan.textContent = hasFollowUps ? "Enter on empty to guide now" : "Sending as guidance…";
+  head.append(countSpan, hintSpan);
+  el.composerQueue.appendChild(head);
+
+  for (const item of items) {
+    const row = document.createElement("div");
+    row.className = `queue-item ${item.kind === "guidance" ? "guidance" : ""}`;
+
+    const pill = document.createElement("span");
+    pill.className = "queue-pill";
+    pill.textContent = item.kind === "guidance" ? "guide" : "next";
+
+    const textEl = document.createElement("span");
+    textEl.className = "queue-text";
+    textEl.textContent = item.text;
+    textEl.title = item.text;
+
+    const removeBtn = document.createElement("button");
+    removeBtn.type = "button";
+    removeBtn.className = "queue-remove";
+    removeBtn.title = "Remove queued message";
+    removeBtn.textContent = "×";
+    removeBtn.addEventListener("click", () => {
+      piController.removeQueuedMessage(item.id, state.activeOriginKey);
+      renderComposerQueue();
+    });
+
+    row.append(pill, textEl, removeBtn);
+    el.composerQueue.appendChild(row);
+  }
 }
 
 function formatApiError(raw) {
@@ -1018,24 +1296,30 @@ function formatApiError(raw) {
   return prefix ? `${prefix}: ${firstLine}` : firstLine;
 }
 
-function handleAgentEvent(event) {
+function handleAgentEvent(event, originKey = state.activeOriginKey) {
   if (!event || !event.type) return;
+  const session = getChatSession(originKey);
+  const isActive = session.originKey === state.activeOriginKey;
+  const controllerSession = piController.originSessions?.get(session.originKey);
 
   switch (event.type) {
     case "agent_start": {
-      setComposerStreamingState(true);
+      if (isActive) setComposerStreamingState(true);
       break;
     }
 
     case "message_start": {
-      if (event.message?.role === "assistant") {
-        state.currentAssistantTurn = createAssistantTurnView();
+      if (event.message?.role === "user" && event.queuedEntry) {
+        appendUserMessage(event.queuedEntry.text, session.originKey);
+        if (isActive) renderComposerQueue();
+      } else if (event.message?.role === "assistant") {
+        session.currentAssistantTurn = createAssistantTurnView(session.originKey);
       }
       break;
     }
 
     case "message_update": {
-      const turn = state.currentAssistantTurn;
+      const turn = session.currentAssistantTurn;
       const ae = event.assistantMessageEvent;
       if (!turn || !ae) break;
 
@@ -1045,7 +1329,7 @@ function handleAgentEvent(event) {
         turn.statusSpan.textContent = "streaming…";
         turn.textBuffer += ae.delta || "";
         renderSafeMarkdown(turn.body, turn.textBuffer);
-        scrollChatToBottom();
+        scrollChatToBottom(session.originKey);
       } else if (ae.type === "text_end") {
         if (typeof ae.content === "string") {
           turn.textBuffer = ae.content;
@@ -1057,7 +1341,7 @@ function handleAgentEvent(event) {
 
     case "message_end": {
       const msg = event.message;
-      const turn = state.currentAssistantTurn;
+      const turn = session.currentAssistantTurn;
       if (!turn || msg?.role !== "assistant") break;
 
       const textParts = Array.isArray(msg.content)
@@ -1085,59 +1369,108 @@ function handleAgentEvent(event) {
         turn.usageEl.textContent = `${msg.usage.input || 0} in · ${msg.usage.output || 0} out${costStr}`;
         turn.usageEl.classList.remove("hidden");
       }
-      scrollChatToBottom();
+      scrollChatToBottom(session.originKey);
       break;
     }
 
     case "tool_execution_start": {
-      const meta = piController.activeToolMap.get(event.toolName);
-      createOrUpdateToolCard(event.toolCallId, {
-        toolName: meta?.name || event.toolName,
-        args: event.args,
-        status: "running",
-      });
-      if (state.currentAssistantTurn) {
-        state.currentAssistantTurn.statusSpan.textContent = `calling ${meta?.name || event.toolName}…`;
+      const meta = (controllerSession?.activeToolMap || piController.activeToolMap).get(event.toolName);
+      createOrUpdateToolCard(
+        event.toolCallId,
+        {
+          toolName: meta?.name || event.toolName,
+          args: event.args,
+          status: "running",
+        },
+        session.originKey
+      );
+      if (session.currentAssistantTurn) {
+        session.currentAssistantTurn.statusSpan.textContent = `calling ${meta?.name || event.toolName}…`;
       }
       break;
     }
 
     case "tool_execution_end": {
-      const meta = piController.activeToolMap.get(event.toolName);
+      const meta = (controllerSession?.activeToolMap || piController.activeToolMap).get(event.toolName);
       const details = event.result?.details || {};
       const displayResult =
         details.rawResult !== undefined
           ? details.rawResult
           : event.result?.content?.[0]?.text ?? event.result;
 
-      createOrUpdateToolCard(event.toolCallId, {
-        toolName: details.isCodemode ? "codemode" : details.rawToolName || meta?.name || event.toolName,
-        status: "done",
-        result: displayResult,
-        isError: Boolean(event.isError || details.isError),
-        durationMs: details.durationMs,
-        nestedCalls: details.nestedCalls,
-      });
+      createOrUpdateToolCard(
+        event.toolCallId,
+        {
+          toolName: details.isCodemode ? "codemode" : details.rawToolName || meta?.name || event.toolName,
+          status: "done",
+          result: displayResult,
+          isError: Boolean(event.isError || details.isError),
+          durationMs: details.durationMs,
+          nestedCalls: details.nestedCalls,
+        },
+        session.originKey
+      );
       break;
     }
 
     case "agent_end": {
-      setComposerStreamingState(false);
-      state.currentAssistantTurn = null;
+      if (isActive) {
+        setComposerStreamingState(false);
+        renderComposerQueue();
+      }
+      session.currentAssistantTurn = null;
       break;
     }
   }
 }
 
-async function submitUserPrompt() {
+async function submitUserPrompt({ allowAbort = false } = {}) {
+  const text = el.chatInput.value.trim();
+
   if (piController.isStreaming) {
+    // Non-empty text while thinking -> queue as a follow-up message
+    if (text) {
+      el.chatInput.value = "";
+      autoGrowTextarea();
+      piController.queueFollowUp(text, state.activeOriginKey);
+      setComposerStreamingState(piController.isStreaming);
+      renderComposerQueue();
+      return;
+    }
+
+    // Empty input + Enter while thinking -> promote queued messages immediately as steering guidance (never abort)
+    if (!allowAbort) {
+      if (piController.hasFollowUpQueue(state.activeOriginKey)) {
+        piController.promoteQueuedToGuidance(state.activeOriginKey);
+        renderComposerQueue();
+        if (!piController.isStreaming) {
+          await piController.flushIdleQueueIfNeeded(state.activeOriginKey);
+        }
+      }
+      return;
+    }
+
+    // Explicit Stop button click with empty input -> abort current execution
     piController.abort();
     setComposerStreamingState(false);
+    renderComposerQueue();
     return;
   }
 
-  const text = el.chatInput.value.trim();
-  if (!text) return;
+  // Idle with empty input: flush any leftover queued messages if present
+  if (!text) {
+    if (piController.getQueuedMessages(state.activeOriginKey).length > 0) {
+      try {
+        setComposerStreamingState(true);
+        await piController.flushIdleQueueIfNeeded(state.activeOriginKey);
+      } catch (err) {
+        setComposerStreamingState(false);
+        renderComposerQueue();
+        showToast(formatApiError(err?.message || String(err)), "error");
+      }
+    }
+    return;
+  }
 
   if (!isModelConfiguredAndReady()) {
     showToast(
@@ -1155,23 +1488,37 @@ async function submitUserPrompt() {
     return;
   }
 
+  // Ensure Pi is synced to the currently active tab before running the turn
+  const currentTab = await getOwnWindowActiveTab();
+  if (
+    currentTab?.id &&
+    (state.page?.tabId !== currentTab.id || state.page?.discoverySource === "error")
+  ) {
+    await inspectActiveTab({ tabId: currentTab.id });
+  }
+
+  const promptOriginKey = state.activeOriginKey;
+  const session = getChatSession(promptOriginKey);
+
   el.chatInput.value = "";
   autoGrowTextarea();
-  appendUserMessage(text);
+  appendUserMessage(text, promptOriginKey);
 
   try {
     setComposerStreamingState(true);
     await piController.prompt(text);
   } catch (err) {
-    setComposerStreamingState(false);
-    const turn = state.currentAssistantTurn || createAssistantTurnView();
+    if (state.activeOriginKey === promptOriginKey) {
+      setComposerStreamingState(false);
+    }
+    const turn = session.currentAssistantTurn || createAssistantTurnView(promptOriginKey);
     const rawErr = err?.message || String(err);
     turn.errorBox.textContent = formatApiError(rawErr);
     turn.errorBox.title = rawErr;
     turn.errorBox.classList.remove("hidden");
     turn.statusSpan.textContent = "error";
-    state.currentAssistantTurn = null;
-    scrollChatToBottom();
+    session.currentAssistantTurn = null;
+    scrollChatToBottom(promptOriginKey);
   }
 }
 
@@ -1655,24 +2002,36 @@ function wireEvents() {
   }
 
   el.btnNewChat.addEventListener("click", () => {
-    piController.resetSession();
-    state.hasUserSentMessage = false;
-    state.currentAssistantTurn = null;
-    state.toolCardMap.clear();
-    renderEmptyStateIfNeeded();
-    showToast("New chat", "success");
+    resetChatView({ toast: true });
+  });
+
+  el.chatModelSelect.addEventListener("change", async () => {
+    const selected = el.chatModelSelect.value;
+    if (selected === "__open_config__") {
+      updateModelBar();
+      switchTab("config");
+      return;
+    }
+    if (state.config.provider !== "custom" && selected) {
+      state.config.modelId = selected;
+      applyConfiguredModel();
+      await saveConfigToStorage();
+    }
   });
 
   el.chatForm.addEventListener("submit", (e) => {
     e.preventDefault();
-    submitUserPrompt();
+    submitUserPrompt({ allowAbort: true });
   });
 
-  el.chatInput.addEventListener("input", autoGrowTextarea);
+  el.chatInput.addEventListener("input", () => {
+    autoGrowTextarea();
+    setComposerStreamingState(piController.isStreaming);
+  });
   el.chatInput.addEventListener("keydown", (e) => {
     if (e.key === "Enter" && !e.shiftKey) {
       e.preventDefault();
-      submitUserPrompt();
+      submitUserPrompt({ allowAbort: false });
     }
   });
 
@@ -1889,16 +2248,68 @@ function wireEvents() {
     });
   }
 
-  // Live refresh when user switches tabs or navigates
-  chrome.runtime.onMessage.addListener((msg) => {
-    if (msg?.type === "TAB_CONTEXT_CHANGED") {
+  // Live refresh when user switches tabs, wakes a discarded tab, or navigates
+  if (chrome.tabs?.onActivated) {
+    chrome.tabs.onActivated.addListener(({ tabId, windowId }) => {
+      if (state.windowId !== null && windowId !== state.windowId) return;
+      inspectActiveTab({ tabId });
+    });
+  }
+
+  if (chrome.tabs?.onUpdated) {
+    chrome.tabs.onUpdated.addListener((tabId, changeInfo, tab) => {
+      if (!tab?.active) return;
+      if (state.windowId !== null && tab.windowId !== state.windowId) return;
+      if (changeInfo.status === "complete" || changeInfo.url || changeInfo.discarded === false) {
+        inspectActiveTab({ tabId });
+      }
+    });
+  }
+
+  if (chrome.windows?.onFocusChanged) {
+    chrome.windows.onFocusChanged.addListener((windowId) => {
+      if (windowId === chrome.windows.WINDOW_ID_NONE) return;
+      if (state.windowId !== null && windowId !== state.windowId) return;
+      inspectActiveTab();
+    });
+  }
+
+  document.addEventListener("visibilitychange", () => {
+    if (document.visibilityState === "visible") {
       inspectActiveTab();
     }
   });
+
+  window.addEventListener("focus", async () => {
+    const activeTab = await getOwnWindowActiveTab();
+    if (
+      activeTab?.id &&
+      (activeTab.id !== state.page?.tabId || state.page?.discoverySource === "error")
+    ) {
+      inspectActiveTab({ tabId: activeTab.id });
+    }
+  });
+
+  chrome.runtime.onMessage.addListener((msg) => {
+    if (msg?.type === "TAB_CONTEXT_CHANGED") {
+      if (state.windowId !== null && msg.windowId !== null && msg.windowId !== undefined && msg.windowId !== state.windowId) {
+        return;
+      }
+      inspectActiveTab({ tabId: msg.tabId ?? null, snapshot: msg.snapshot || null });
+    }
+  });
+
+  // Re-evaluate media-matched theme-color / color-scheme if OS color scheme toggles
+  if (typeof window.matchMedia === "function") {
+    window.matchMedia("(prefers-color-scheme: light)").addEventListener("change", () => {
+      inspectActiveTab();
+    });
+  }
 }
 
 // Bootstrap
 async function init() {
+  await ensureOwnWindowId();
   populateProviderSelect();
   wireEvents();
   await loadPersistedState();

@@ -45,7 +45,11 @@ test("PiWebMcpController updates system prompt and WebMCP tools dynamically with
   controller.setApiKey("xai", "xai-test-key");
   controller.setModel(model, "low");
 
-  // Instantiate internal agent
+  // Bind initial origin and instantiate internal agent
+  controller.updateWebMcpContext(
+    { tabId: 1, url: "http://localhost:8080/", origin: "http://localhost:8080", title: "Global Space", discoverySource: "none" },
+    []
+  );
   const agent = controller._ensureAgent();
   assert.equal(agent.state.model.provider, "xai");
 
@@ -284,4 +288,111 @@ test("in-browser Pi Agent executes approved WebMCP tool and blocks denied tool",
 
   await blockedAgent.prompt("Delete everything");
   assert.equal(deniedExecuted, false);
+});
+
+test("PiWebMcpController keeps per-origin isolated history and only clears on explicit resetSession", () => {
+  const controller = new PiWebMcpController({
+    onEvent: () => {},
+    onApprovalRequest: async () => "allow-once",
+    onExecutePageTool: async () => ({ ok: true, result: { ok: true } }),
+    codemodeHost: {
+      resetStore() {},
+      async run() {
+        return { ok: true, durationMs: 1, textOutputs: [], consoleLines: [] };
+      },
+    },
+  });
+
+  const model = getModelsForProvider("xai")[0];
+  controller.setApiKey("xai", "xai-test-key");
+  controller.setModel(model, "off");
+
+  // Origin A session
+  controller.updateWebMcpContext(
+    { tabId: 1, url: "https://site-a.example/page1", origin: "https://site-a.example", title: "Site A", discoverySource: "document.modelContext" },
+    []
+  );
+  const agentA = controller._ensureAgent();
+  const sessionIdA = controller.sessionId;
+  controller.sessionAllowedTools.add("https://site-a.example::secret_tool");
+  controller.originSessions.get("https://site-a.example").codemodeStore = { token: "from-A" };
+  agentA.state.messages = [
+    ...agentA.state.messages,
+    { role: "user", content: [{ type: "text", text: "Private data from Site A" }], timestamp: Date.now() },
+  ];
+
+  // Switch to Origin B -> completely isolated (sees zero data from Site A)
+  const crossRes = controller.updateWebMcpContext(
+    { tabId: 2, url: "https://site-b.example/", origin: "https://site-b.example", title: "Site B", discoverySource: "document.modelContext" },
+    []
+  );
+  assert.equal(crossRes.originChanged, true);
+  assert.notEqual(controller.sessionId, sessionIdA);
+  assert.equal(controller.sessionAllowedTools.size, 0);
+  const agentB = controller._ensureAgent();
+  assert.equal(agentB.state.messages.some((m) => m.role === "user"), false);
+  assert.deepEqual(controller.originSessions.get("https://site-b.example").codemodeStore, {});
+  assert.ok(agentB.state.systemPrompt.includes("https://site-b.example/"));
+  agentB.state.messages = [
+    ...agentB.state.messages,
+    { role: "user", content: [{ type: "text", text: "Site B question" }], timestamp: Date.now() },
+  ];
+
+  // Switch BACK to Origin A -> Site A's own history & store are preserved intact
+  const backRes = controller.updateWebMcpContext(
+    { tabId: 1, url: "https://site-a.example/page2", origin: "https://site-a.example", title: "Site A Page 2", discoverySource: "document.modelContext" },
+    []
+  );
+  assert.equal(backRes.originChanged, true);
+  assert.equal(controller.sessionId, sessionIdA);
+  assert.equal(controller.agent, agentA);
+  assert.equal(controller.sessionAllowedTools.size, 1);
+  assert.deepEqual(controller.originSessions.get("https://site-a.example").codemodeStore, { token: "from-A" });
+  assert.ok(agentA.state.messages.some((m) => m.role === "user" && m.content?.[0]?.text === "Private data from Site A"));
+  assert.equal(agentA.state.messages.some((m) => m.content?.[0]?.text === "Site B question"), false);
+
+  // Explicit New chat (resetSession) clears ONLY Origin A, leaving Origin B untouched
+  controller.resetSession();
+  assert.notEqual(controller.sessionId, sessionIdA);
+  assert.equal(agentA.state.messages.some((m) => m.role === "user"), false);
+  assert.deepEqual(controller.originSessions.get("https://site-a.example").codemodeStore, {});
+  assert.ok(agentB.state.messages.some((m) => m.content?.[0]?.text === "Site B question"));
+});
+
+test("PiWebMcpController queues follow-up messages and promotes them to steering guidance", () => {
+  const controller = new PiWebMcpController({
+    onEvent: () => {},
+    onApprovalRequest: async () => "allow-once",
+    onExecutePageTool: async () => ({ ok: true, result: { ok: true } }),
+  });
+
+  const model = getModelsForProvider("xai")[0];
+  controller.setApiKey("xai", "xai-test-key");
+  controller.setModel(model, "off");
+  controller.updateWebMcpContext(
+    { tabId: 1, url: "https://site-a.example/", origin: "https://site-a.example", title: "Site A", discoverySource: "none" },
+    []
+  );
+
+  const q1 = controller.queueFollowUp("Check lighting");
+  const q2 = controller.queueFollowUp("Keep it concise");
+  assert.equal(controller.getQueuedMessages().length, 2);
+  assert.equal(controller.hasFollowUpQueue(), true);
+  assert.equal(q1.kind, "followUp");
+  assert.equal(controller.agent.hasQueuedMessages(), true);
+
+  // Removing one item leaves the other in followUp queue
+  assert.equal(controller.removeQueuedMessage(q1.id), true);
+  assert.equal(controller.getQueuedMessages().length, 1);
+  assert.equal(controller.getQueuedMessages()[0].id, q2.id);
+
+  // Promoting follow-ups moves them into Pi's steering queue as guidance
+  const promoted = controller.promoteQueuedToGuidance();
+  assert.equal(promoted.length, 1);
+  assert.equal(promoted[0].kind, "guidance");
+  assert.equal(controller.hasFollowUpQueue(), false);
+  assert.equal(controller.getQueuedMessages()[0].kind, "guidance");
+  const peeked = controller.agent.peekQueuedMessages();
+  assert.equal(peeked.length, 1);
+  assert.equal(peeked[0].content[0].text, "Keep it concise");
 });

@@ -215,11 +215,46 @@ export async function discoverWebMcpToolsInPage() {
     }
   }
 
+  // Extract standard HTML theme metadata (`<meta name="theme-color">` & `<meta name="color-scheme">`)
+  let themeColor = "";
+  let colorScheme = "";
+  try {
+    const themeMetas = document.querySelectorAll('meta[name="theme-color" i]');
+    for (const meta of themeMetas) {
+      const content = (meta.getAttribute("content") || "").trim();
+      if (!content) continue;
+      const media = (meta.getAttribute("media") || "").trim();
+      if (!media) {
+        themeColor = content;
+        break;
+      }
+      try {
+        if (typeof window.matchMedia === "function" && window.matchMedia(media).matches) {
+          themeColor = content;
+          break;
+        }
+      } catch {
+        // Ignore invalid media query
+      }
+    }
+
+    const schemeMeta = document.querySelector('meta[name="color-scheme" i]');
+    if (schemeMeta) {
+      colorScheme = (schemeMeta.getAttribute("content") || "").trim();
+    }
+  } catch {
+    // Ignore if head/meta cannot be queried
+  }
+
   return {
     url: location.href,
     origin: location.origin,
     title: document.title,
     discoverySource: sources.length > 0 ? sources.join(" + ") : "none",
+    theme: {
+      themeColor,
+      colorScheme,
+    },
     capabilities,
     tools,
   };

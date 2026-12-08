@@ -49,9 +49,15 @@
 
       <!-- TAB 1: CHAT -->
       <section id="view-chat" class="view active" role="tabpanel">
+        <div class="chat-model-bar">
+          <span id="chat-model-dot" class="status-dot idle" aria-hidden="true"></span>
+          <select id="chat-model-select" class="chat-model-select" aria-label="Model"></select>
+        </div>
+
         <div id="chat-feed" class="chat-feed"></div>
 
         <form id="chat-form" class="composer">
+          <div id="composer-queue" class="composer-queue hidden"></div>
           <div id="composer-status" class="composer-status hidden"></div>
           <div class="composer-box">
             <textarea
