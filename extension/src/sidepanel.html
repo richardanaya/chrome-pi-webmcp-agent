@@ -3,67 +3,21 @@
   <head>
     <meta charset="UTF-8" />
     <meta name="viewport" content="width=device-width, initial-scale=1.0" />
-    <title>Pi WebMCP Agent</title>
+    <title>Pi WebMCP</title>
     <link rel="stylesheet" href="sidepanel.css" />
   </head>
   <body>
     <div class="app-shell">
-      <div class="ambient-glow" aria-hidden="true"></div>
-
-      <!-- Top Header -->
+      <!-- Compact Header: Active Origin + Quick Actions -->
       <header class="topbar">
-        <div class="brand">
-          <div class="brand-mark" aria-hidden="true">
-            <svg viewBox="0 0 28 28" width="20" height="20" fill="none">
-              <path
-                d="M5.5 8.5H22.5M10.5 8.5V19.5C10.5 21 9.5 22 8 22M17.5 8.5V18.5C17.5 20.5 18.8 21.8 20.8 21.8"
-                stroke="currentColor"
-                stroke-width="2.35"
-                stroke-linecap="round"
-                stroke-linejoin="round"
-              />
-            </svg>
-          </div>
-          <div class="brand-copy">
-            <span class="brand-title">Pi WebMCP</span>
-            <span
-              class="sandbox-pill"
-              title="Pi runs 100% inside Chrome's extension sandbox. Zero shell/filesystem access, origin-pinned tool execution, prompt-injection framing."
-            >
-              <svg viewBox="0 0 16 16" width="11" height="11" fill="none" aria-hidden="true">
-                <path
-                  d="M8 1.5L13 3.5V7.7C13 11 10.9 13.7 8 14.7C5.1 13.7 3 11 3 7.7V3.5L8 1.5Z"
-                  stroke="currentColor"
-                  stroke-width="1.5"
-                  stroke-linejoin="round"
-                />
-                <path
-                  d="M5.7 8.1L7.3 9.7L10.5 6.4"
-                  stroke="currentColor"
-                  stroke-width="1.5"
-                  stroke-linecap="round"
-                  stroke-linejoin="round"
-                />
-              </svg>
-              Sandboxed
-            </span>
-          </div>
+        <div class="origin-inline">
+          <span id="page-dot" class="status-dot idle"></span>
+          <span id="page-origin" class="page-origin">…</span>
         </div>
 
         <div class="topbar-actions">
-          <button id="btn-refresh" class="icon-btn" type="button" title="Refresh WebMCP tools on current tab">
-            <svg viewBox="0 0 16 16" width="15" height="15" fill="none">
-              <path
-                d="M13.5 8A5.5 5.5 0 1 1 11.9 4.1M13.5 2.5V5.5H10.5"
-                stroke="currentColor"
-                stroke-width="1.5"
-                stroke-linecap="round"
-                stroke-linejoin="round"
-              />
-            </svg>
-          </button>
-          <button id="btn-new-chat" class="icon-btn" type="button" title="New conversation">
-            <svg viewBox="0 0 16 16" width="15" height="15" fill="none">
+          <button id="btn-new-chat" class="icon-btn" type="button" title="New chat">
+            <svg viewBox="0 0 16 16" width="14" height="14" fill="none">
               <path
                 d="M8 3.2V12.8M3.2 8H12.8"
                 stroke="currentColor"
@@ -75,21 +29,7 @@
         </div>
       </header>
 
-      <!-- Active Webpage Context Strip -->
-      <div class="page-strip">
-        <div class="page-origin-wrap">
-          <span id="page-dot" class="status-dot idle"></span>
-          <span id="page-origin" class="page-origin">Inspecting tab…</span>
-        </div>
-        <div class="page-meta-pills">
-          <span id="page-source-badge" class="micro-pill muted">none</span>
-          <button id="page-tools-pill" class="micro-pill accent" type="button" title="Open Tools inspector">
-            0 tools
-          </button>
-        </div>
-      </div>
-
-      <!-- Segmented Navigation -->
+      <!-- Minimal Navigation -->
       <nav class="tab-bar" role="tablist">
         <button class="tab-btn active" data-tab="chat" role="tab" aria-selected="true" type="button">
           Chat
@@ -100,50 +40,29 @@
         </button>
         <button class="tab-btn" data-tab="config" role="tab" aria-selected="false" type="button">
           Config
-          <span id="tab-config-dot" class="config-dot hidden" title="Model configuration needed"></span>
+          <span id="tab-config-dot" class="config-dot hidden" title="Model setup needed"></span>
         </button>
       </nav>
 
-      <!-- Toast Banner -->
+      <!-- Toast -->
       <div id="toast" class="toast hidden" role="status" aria-live="polite"></div>
 
       <!-- TAB 1: CHAT -->
       <section id="view-chat" class="view active" role="tabpanel">
-        <div class="chat-toolbar">
-          <button id="btn-model-pill" class="model-pill" type="button" title="Change Pi model or provider">
-            <span id="model-pill-dot" class="model-dot"></span>
-            <span id="model-pill-text" class="model-pill-text">Configure model…</span>
-            <svg viewBox="0 0 16 16" width="12" height="12" fill="none" class="chevron">
-              <path d="M4.5 6.5L8 10L11.5 6.5" stroke="currentColor" stroke-width="1.5" stroke-linecap="round" stroke-linejoin="round" />
-            </svg>
-          </button>
-
-          <div class="toolbar-right">
-            <button id="btn-codemode-pill" class="policy-pill active-mono" type="button" title="Codemode execution mode (click to cycle)">
-              Code
-            </button>
-            <select id="quick-thinking" class="mini-select" title="Reasoning / thinking level">
-              <option value="off">Think: off</option>
-            </select>
-            <button id="btn-policy-pill" class="policy-pill" type="button" title="Tool approval security policy">
-              Ask mutating
-            </button>
-          </div>
-        </div>
-
         <div id="chat-feed" class="chat-feed"></div>
 
         <form id="chat-form" class="composer">
+          <div id="composer-status" class="composer-status hidden"></div>
           <div class="composer-box">
             <textarea
               id="chat-input"
               rows="1"
-              placeholder="Ask Pi to control this page's WebMCP tools…"
+              placeholder="Message…"
               autocomplete="off"
               spellcheck="true"
             ></textarea>
-            <button id="btn-send" class="send-btn" type="submit" title="Send prompt (Enter)">
-              <svg id="icon-send" viewBox="0 0 16 16" width="15" height="15" fill="none">
+            <button id="btn-send" class="send-btn" type="submit" title="Send">
+              <svg id="icon-send" viewBox="0 0 16 16" width="14" height="14" fill="none">
                 <path
                   d="M8 12.8V3.4M8 3.4L4.2 7.2M8 3.4L11.8 7.2"
                   stroke="currentColor"
@@ -152,49 +71,39 @@
                   stroke-linejoin="round"
                 />
               </svg>
-              <svg id="icon-stop" class="hidden" viewBox="0 0 16 16" width="14" height="14" fill="currentColor">
+              <svg id="icon-stop" class="hidden" viewBox="0 0 16 16" width="13" height="13" fill="currentColor">
                 <rect x="3.5" y="3.5" width="9" height="9" rx="2" />
               </svg>
             </button>
           </div>
-          <div class="composer-foot">
-            <span id="composer-status" class="composer-status">Ready · in-browser Pi agent</span>
-            <span class="composer-hint">Enter to send · Shift+Enter newline</span>
-          </div>
         </form>
       </section>
 
-      <!-- TAB 2: WEBMCP TOOLS INSPECTOR -->
+      <!-- TAB 2: TOOLS -->
       <section id="view-tools" class="view" role="tabpanel">
         <div class="tools-controls">
           <div class="search-wrap">
-            <svg viewBox="0 0 16 16" width="13" height="13" fill="none" aria-hidden="true">
+            <svg viewBox="0 0 16 16" width="12" height="12" fill="none" aria-hidden="true">
               <circle cx="7.2" cy="7.2" r="4.8" stroke="currentColor" stroke-width="1.5" />
               <path d="M10.9 10.9L14 14" stroke="currentColor" stroke-width="1.5" stroke-linecap="round" />
             </svg>
-            <input id="tools-search" type="search" placeholder="Filter WebMCP tools…" />
+            <input id="tools-search" type="search" placeholder="Filter tools…" />
           </div>
-          <div class="tools-bulk">
-            <button id="btn-tools-all" class="chip-btn" type="button">Expose all</button>
-            <button id="btn-tools-none" class="chip-btn" type="button">Pause all</button>
-          </div>
+          <button id="btn-tools-all" class="chip-btn" type="button" title="Expose all tools">All</button>
+          <button id="btn-tools-none" class="chip-btn" type="button" title="Pause all tools">None</button>
         </div>
 
-        <div id="tools-summary" class="tools-summary"></div>
         <div id="tools-list" class="tools-list"></div>
       </section>
 
-      <!-- TAB 3: MODEL & SECURITY CONFIG -->
+      <!-- TAB 3: CONFIG -->
       <section id="view-config" class="view" role="tabpanel">
         <div class="config-scroll">
-          <!-- Model Config Card -->
+          <!-- Model & Auth -->
           <div class="panel-card">
             <div class="card-head">
-              <div>
-                <h2 class="card-title">Pi Agent Model</h2>
-                <p class="card-sub">Runs natively in Chrome via <code>pi-agent-core</code> + <code>pi-ai</code>.</p>
-              </div>
-              <span id="config-ready-badge" class="micro-pill muted">Not set</span>
+              <h2 class="card-title">Model</h2>
+              <span id="config-ready-badge" class="micro-pill muted">Unset</span>
             </div>
 
             <div class="field">
@@ -202,37 +111,31 @@
               <select id="cfg-provider"></select>
             </div>
 
-            <!-- Authentication Method (API key vs subscription account) -->
+            <!-- Auth Mode (API Key vs Subscription) -->
             <div id="auth-mode-fields" class="field hidden">
-              <label>Authentication</label>
-              <div class="auth-mode-options" role="radiogroup" aria-label="Authentication method">
-                <label class="auth-mode-card">
+              <label>Auth</label>
+              <div class="seg-group" role="radiogroup" aria-label="Authentication method">
+                <label class="seg-opt">
                   <input type="radio" name="auth-mode" value="api_key" />
-                  <span>
-                    <strong>API key</strong>
-                    <small>Pay-as-you-go key</small>
-                  </span>
+                  <span>API key</span>
                 </label>
-                <label class="auth-mode-card">
+                <label class="seg-opt">
                   <input type="radio" name="auth-mode" value="subscription" />
-                  <span>
-                    <strong>Subscription</strong>
-                    <small>Sign in with your existing plan</small>
-                  </span>
+                  <span>Subscription</span>
                 </label>
               </div>
             </div>
 
-            <!-- Subscription Account Sign-in -->
+            <!-- Subscription OAuth -->
             <div id="subscription-fields" class="hidden">
               <div class="field">
                 <div class="field-row">
-                  <label>Subscription account</label>
-                  <span id="cfg-sub-status" class="field-meta">Not signed in</span>
+                  <label>Account</label>
+                  <span id="cfg-sub-status" class="field-meta">Signed out</span>
                 </div>
-                <p id="cfg-sub-help" class="field-hint"></p>
+                <p id="cfg-sub-help" class="field-hint hidden"></p>
                 <div class="sub-actions">
-                  <button id="btn-sub-signin" class="btn-primary" type="button">Sign in…</button>
+                  <button id="btn-sub-signin" class="btn-primary" type="button">Sign in</button>
                   <button id="btn-sub-signout" class="btn-ghost danger hidden" type="button">Sign out</button>
                 </div>
               </div>
@@ -240,54 +143,50 @@
               <div id="sub-login-box" class="sub-login-box hidden" role="status" aria-live="polite">
                 <p id="sub-login-instructions" class="sub-login-instructions"></p>
                 <div id="sub-device-code-wrap" class="sub-device-code-wrap hidden">
-                  <span class="site-permission-label">YOUR CODE</span>
                   <div class="sub-device-code-row">
                     <code id="sub-device-code" class="sub-device-code"></code>
                     <button id="btn-copy-sub-code" class="chip-btn" type="button">Copy</button>
                   </div>
                 </div>
-                <div id="sub-code-input-wrap">
-                  <label id="sub-code-label" for="sub-code-input">Authorization code</label>
+                <div id="sub-code-input-wrap" class="field">
+                  <label id="sub-code-label" for="sub-code-input">Code</label>
                   <input id="sub-code-input" type="text" autocomplete="off" spellcheck="false" />
                 </div>
                 <div class="sub-actions">
-                  <button id="btn-sub-open" class="btn-ghost hidden" type="button">Open sign-in page</button>
-                  <button id="btn-sub-submit" class="btn-primary" type="button">Complete sign-in</button>
+                  <button id="btn-sub-open" class="btn-ghost hidden" type="button">Open</button>
+                  <button id="btn-sub-submit" class="btn-primary" type="button">Submit</button>
                   <button id="btn-sub-cancel" class="btn-ghost" type="button">Cancel</button>
                 </div>
               </div>
             </div>
 
-            <!-- Built-in Provider Model Selector -->
-            <div id="builtin-model-fields">
-              <div class="field">
-                <div class="field-row">
-                  <label for="cfg-model-filter">Model</label>
-                  <span id="cfg-model-count" class="field-meta"></span>
-                </div>
-                <input id="cfg-model-filter" type="search" placeholder="Filter models (e.g. sonnet, gpt-4o, gemini)…" />
-                <select id="cfg-model" size="1"></select>
+            <!-- Built-in Model Picker -->
+            <div id="builtin-model-fields" class="field">
+              <div class="field-row">
+                <label for="cfg-model">Model</label>
+                <span id="cfg-model-count" class="field-meta"></span>
               </div>
+              <input id="cfg-model-filter" type="search" placeholder="Filter models…" />
+              <select id="cfg-model" size="1"></select>
             </div>
 
-            <!-- Custom / Local Endpoint Fields -->
-            <div id="custom-model-fields" class="hidden">
+            <!-- Custom / Local Endpoint -->
+            <div id="custom-model-fields" class="hidden stack-sm">
               <div class="field">
-                <label for="cfg-custom-url">Endpoint Base URL</label>
+                <label for="cfg-custom-url">Base URL</label>
                 <input
                   id="cfg-custom-url"
                   type="url"
                   placeholder="http://localhost:11434/v1"
                   value="http://localhost:11434/v1"
                 />
-                <span class="field-hint">HTTPS required for remote servers; HTTP permitted for localhost / 127.0.0.1.</span>
               </div>
               <div class="field-grid">
                 <div class="field">
                   <label for="cfg-custom-api">Protocol</label>
                   <select id="cfg-custom-api">
-                    <option value="openai-completions">OpenAI Compatible</option>
-                    <option value="anthropic-messages">Anthropic Compatible</option>
+                    <option value="openai-completions">OpenAI</option>
+                    <option value="anthropic-messages">Anthropic</option>
                   </select>
                 </div>
                 <div class="field">
@@ -297,179 +196,120 @@
               </div>
               <label class="checkbox-row">
                 <input id="cfg-custom-reasoning" type="checkbox" />
-                <span>Model supports reasoning / thinking</span>
+                <span>Reasoning model</span>
               </label>
             </div>
 
-            <div id="api-key-fields">
-              <div class="field">
-                <div class="field-row">
-                  <label for="cfg-api-key">API Key</label>
+            <!-- API Key -->
+            <div id="api-key-fields" class="field">
+              <div class="field-row">
+                <label for="cfg-api-key">API Key</label>
+                <div class="field-row-right">
+                  <button id="btn-get-key" class="link-btn hidden" type="button">Get key ↗</button>
                   <span id="cfg-key-status" class="field-meta"></span>
                 </div>
-                <div class="secret-input-wrap">
-                  <input
-                    id="cfg-api-key"
-                    type="password"
-                    placeholder="Enter API key…"
-                    autocomplete="off"
-                    spellcheck="false"
-                  />
-                  <button id="btn-toggle-key" class="secret-toggle" type="button" title="Show/hide API key">
-                    Show
-                  </button>
-                </div>
+              </div>
+              <div class="secret-input-wrap">
+                <input
+                  id="cfg-api-key"
+                  type="password"
+                  placeholder="API key…"
+                  autocomplete="off"
+                  spellcheck="false"
+                />
+                <button id="btn-toggle-key" class="secret-toggle" type="button">Show</button>
               </div>
             </div>
 
-            <div class="field">
-              <label for="cfg-key-storage">Credential Storage</label>
-              <select id="cfg-key-storage">
-                <option value="session">Session only (wiped when Chrome closes)</option>
-                <option value="local">Local device only (never cloud-synced)</option>
-              </select>
-              <span class="field-hint">Applies to API keys and subscription tokens.</span>
-            </div>
-
-            <div class="field">
-              <label for="cfg-thinking">Default Thinking Level</label>
-              <select id="cfg-thinking">
-                <option value="off">off</option>
-              </select>
+            <!-- Storage + Thinking side-by-side -->
+            <div class="field-grid">
+              <div class="field">
+                <label for="cfg-key-storage">Storage</label>
+                <select id="cfg-key-storage">
+                  <option value="session">Session</option>
+                  <option value="local">Local</option>
+                </select>
+              </div>
+              <div class="field">
+                <label for="cfg-thinking">Thinking</label>
+                <select id="cfg-thinking">
+                  <option value="off">off</option>
+                </select>
+              </div>
             </div>
 
             <div class="card-actions">
-              <button id="btn-save-config" class="btn-primary" type="button">Save &amp; Activate Model</button>
-              <button id="btn-clear-keys" class="btn-ghost danger" type="button">Wipe Credentials</button>
+              <button id="btn-save-config" class="btn-primary" type="button">Save</button>
+              <button id="btn-clear-keys" class="btn-ghost danger" type="button">Wipe</button>
             </div>
           </div>
 
-          <!-- Codemode Execution Card -->
+          <!-- Execution & Permissions -->
           <div class="panel-card">
             <div class="card-head">
-              <div>
-                <h2 class="card-title">Codemode (WebMCP Scripting)</h2>
-                <p class="card-sub">Expose webpage WebMCP tools via Pi's sandboxed JS <code>codemode</code> tool.</p>
-              </div>
-              <span id="cfg-codemode-badge" class="micro-pill accent">ON</span>
+              <h2 class="card-title">Execution</h2>
+              <span id="cfg-codemode-badge" class="micro-pill accent">ONLY</span>
             </div>
 
-            <div class="policy-options">
-              <label class="policy-card">
-                <input type="radio" name="codemode-mode" value="only" checked />
-                <div class="policy-body">
-                  <div class="policy-title-row">
-                    <strong>Codemode only</strong>
-                    <span class="micro-pill accent">Recommended</span>
-                  </div>
-                  <span>Webpage WebMCP tools are called via <code>tools.&lt;name&gt;(args)</code> inside an opaque-origin MV3 sandbox (<code>connect-src 'none'</code>). Best for 10+ tools &amp; loops.</span>
-                </div>
-              </label>
-
-              <label class="policy-card">
-                <input type="radio" name="codemode-mode" value="on" />
-                <div class="policy-body">
-                  <div class="policy-title-row">
-                    <strong>Codemode + Direct tools</strong>
-                    <span class="micro-pill muted">Hybrid</span>
-                  </div>
-                  <span>Exposes both <code>codemode</code> and individual direct WebMCP tool schemas.</span>
-                </div>
-              </label>
-
-              <label class="policy-card">
-                <input type="radio" name="codemode-mode" value="off" />
-                <div class="policy-body">
-                  <div class="policy-title-row">
-                    <strong>Direct tools only</strong>
-                    <span class="micro-pill muted">Off</span>
-                  </div>
-                  <span>Disables <code>codemode</code> and declares each WebMCP tool individually.</span>
-                </div>
-              </label>
-            </div>
-          </div>
-
-          <!-- Security Policy Card -->
-          <div class="panel-card">
-            <div class="card-head">
-              <div>
-                <h2 class="card-title">Security &amp; Execution Policy</h2>
-                <p class="card-sub">Control how Pi invokes webpage WebMCP tools.</p>
+            <div class="field">
+              <label>Codemode</label>
+              <div class="seg-group cols-3" role="radiogroup" aria-label="Codemode">
+                <label class="seg-opt" title="Expose WebMCP exclusively through sandboxed codemode scripts">
+                  <input type="radio" name="codemode-mode" value="only" checked />
+                  <span>Only</span>
+                </label>
+                <label class="seg-opt" title="Expose both codemode and direct WebMCP tools">
+                  <input type="radio" name="codemode-mode" value="on" />
+                  <span>Hybrid</span>
+                </label>
+                <label class="seg-opt" title="Direct WebMCP tools only">
+                  <input type="radio" name="codemode-mode" value="off" />
+                  <span>Off</span>
+                </label>
               </div>
             </div>
 
-            <div class="policy-options" id="policy-options">
-              <label class="policy-card">
-                <input type="radio" name="approval-policy" value="ask-mutating" checked />
-                <div class="policy-body">
-                  <div class="policy-title-row">
-                    <strong>Ask on mutating tools</strong>
-                    <span class="micro-pill emerald">Recommended</span>
-                  </div>
-                  <span>Auto-runs explicit <code>readOnlyHint: true</code> tools; asks inline approval before writes or unannotated tools.</span>
-                </div>
-              </label>
-
-              <label class="policy-card">
-                <input type="radio" name="approval-policy" value="ask-always" />
-                <div class="policy-body">
-                  <div class="policy-title-row">
-                    <strong>Ask before every tool</strong>
-                    <span class="micro-pill muted">Zero-Trust</span>
-                  </div>
-                  <span>Prompts for explicit approval on every webpage tool invocation.</span>
-                </div>
-              </label>
-
-              <label class="policy-card">
-                <input type="radio" name="approval-policy" value="auto-allow" />
-                <div class="policy-body">
-                  <div class="policy-title-row">
-                    <strong>Always allow all (global)</strong>
-                    <span class="micro-pill rose">Dangerous</span>
-                  </div>
-                  <span>Never asks permission for any enabled WebMCP tool on any website.</span>
-                </div>
-              </label>
+            <div class="field">
+              <label>Tool Approval</label>
+              <div class="seg-group cols-3" id="policy-options" role="radiogroup" aria-label="Tool approval">
+                <label class="seg-opt" title="Auto-run readOnlyHint tools; prompt before writes">
+                  <input type="radio" name="approval-policy" value="ask-mutating" checked />
+                  <span>Mutating</span>
+                </label>
+                <label class="seg-opt" title="Prompt before every WebMCP tool call">
+                  <input type="radio" name="approval-policy" value="ask-always" />
+                  <span>Always</span>
+                </label>
+                <label class="seg-opt danger-opt" title="Never ask permission on any site (dangerous)">
+                  <input type="radio" name="approval-policy" value="auto-allow" />
+                  <span>Allow all</span>
+                </label>
+              </div>
             </div>
 
-            <!-- Per-Webpage Dangerously Allow All Control -->
+            <!-- Per-Site Override (compact inline box) -->
             <div class="site-permission-box" id="site-permission-box">
               <div class="site-permission-head">
-                <div class="site-permission-info">
-                  <span class="site-permission-label">CURRENT WEBPAGE</span>
-                  <span id="cfg-current-origin" class="site-permission-origin">No active page</span>
-                </div>
-                <span id="cfg-site-status" class="micro-pill muted">Prompting</span>
+                <span id="cfg-current-origin" class="site-permission-origin">—</span>
+                <span id="cfg-site-status" class="micro-pill muted">Prompt</span>
               </div>
-              <p class="site-permission-desc">
-                Grant permanent never-ask execution for all enabled WebMCP tools on this webpage origin only. Other sites stay protected.
-              </p>
               <button id="btn-toggle-site-danger" class="btn-danger-outline" type="button">
-                Dangerously allow all on this site
+                Allow all on site
               </button>
             </div>
 
-            <!-- Saved Persistent Permissions List -->
-            <div class="saved-perms-wrap" id="saved-perms-wrap">
+            <!-- Saved Rules (hidden when empty) -->
+            <div class="saved-perms-wrap hidden" id="saved-perms-wrap">
               <div class="field-row">
-                <span class="site-permission-label">SAVED ALLOW RULES</span>
-                <span id="saved-perms-count" class="field-meta">0 saved</span>
+                <label>Saved rules</label>
+                <span id="saved-perms-count" class="field-meta">0</span>
               </div>
               <div id="saved-perms-list" class="saved-perms-list"></div>
             </div>
 
-            <div class="security-checklist">
-              <div class="sec-item"><span class="sec-check">✓</span> Pure in-browser Pi runtime — zero shell, filesystem, or local ports</div>
-              <div class="sec-item"><span class="sec-check">✓</span> Origin-pinned execution prevents mid-call tab navigation hijacks</div>
-              <div class="sec-item"><span class="sec-check">✓</span> Randomized cryptographic boundaries isolate untrusted webpage outputs</div>
-              <div class="sec-item"><span class="sec-check">✓</span> Strict MV3 CSP &amp; zero-<code>innerHTML</code> DOM rendering blocks XSS</div>
-            </div>
-
             <div class="card-actions">
-              <button id="btn-reset-approvals" class="btn-ghost" type="button">Reset Session</button>
-              <button id="btn-clear-saved-perms" class="btn-ghost danger" type="button">Revoke All Saved</button>
+              <button id="btn-reset-approvals" class="btn-ghost" type="button">Reset session</button>
+              <button id="btn-clear-saved-perms" class="btn-ghost danger" type="button">Revoke all</button>
             </div>
           </div>
         </div>

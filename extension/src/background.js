@@ -43,12 +43,11 @@ function renderToolbarIconImageData(size, count) {
   ctx.strokeStyle = "#3f3f46";
   ctx.stroke();
 
-  // Crisp monochrome π glyph (slightly shifted up-left when counter pill is shown)
+  // Crisp monochrome π glyph (shifted up-left when counter pill is shown)
   ctx.save();
   if (count > 0) {
-    ctx.translate(-1.6 * s, -1.6 * s);
-    ctx.scale(0.88, 0.88);
-    ctx.translate(1.8 * s, 1.8 * s);
+    ctx.translate(-0.5 * s, -1.6 * s);
+    ctx.scale(0.72, 0.72);
   }
   ctx.strokeStyle = "#ffffff";
   ctx.lineWidth = Math.max(1.5, 2.75 * s);
@@ -76,35 +75,37 @@ function renderToolbarIconImageData(size, count) {
   ctx.stroke();
   ctx.restore();
 
-  // Compact tiny counter pill tucked in the bottom-right corner
+  // High-contrast, legible counter pill tucked in the bottom-right corner
   if (count > 0) {
     const label = count > 99 ? "99+" : String(count);
-    const fontSize = Math.round((label.length >= 3 ? 7.4 : 8.4) * s);
-    ctx.font = `700 ${fontSize}px ui-monospace, "SF Mono", Menlo, monospace`;
+    const baseFont = label.length === 1 ? 14 : label.length === 2 ? 12.8 : 10.5;
+    const fontSize = baseFont * s;
+    ctx.font = `800 ${fontSize}px system-ui, -apple-system, "Segoe UI", sans-serif`;
     ctx.textAlign = "center";
     ctx.textBaseline = "middle";
 
     const textW = ctx.measureText(label).width;
-    const pillH = Math.max(9 * s, fontSize + 3.2 * s);
-    const pillW = Math.max(pillH, textW + 4.4 * s);
-    const pillX = size - pillW - 0.5 * s;
-    const pillY = size - pillH - 0.5 * s;
-    const pillR = pillH / 2;
+    const pillH = Math.max(14.5 * s, fontSize + 3.4 * s);
+    const pillW = Math.min(size - 0.8 * s, Math.max(pillH, textW + 5.2 * s));
+    const pillX = size - pillW - 0.4 * s;
+    const pillY = size - pillH - 0.4 * s;
+    const pillR = Math.min(pillH / 2, 4.8 * s);
 
-    // Dark cutout halo so the small pill pops crisply over the icon
+    // Dark cutout halo so the counter pill pops crisply over the icon
+    const halo = 1.4 * s;
     ctx.beginPath();
-    ctx.roundRect(pillX - 1.2 * s, pillY - 1.2 * s, pillW + 2.4 * s, pillH + 2.4 * s, pillR + 1.2 * s);
+    ctx.roundRect(pillX - halo, pillY - halo, pillW + halo * 2, pillH + halo * 2, pillR + halo);
     ctx.fillStyle = "#000000";
     ctx.fill();
 
-    // High-contrast monochrome white pill with black digits
+    // High-contrast monochrome white pill with bold black digits
     ctx.beginPath();
     ctx.roundRect(pillX, pillY, pillW, pillH, pillR);
     ctx.fillStyle = "#ffffff";
     ctx.fill();
 
     ctx.fillStyle = "#000000";
-    ctx.fillText(label, pillX + pillW / 2, pillY + pillH / 2 + 0.45 * s);
+    ctx.fillText(label, pillX + pillW / 2, pillY + pillH / 2 + 0.6 * s);
   }
 
   return ctx.getImageData(0, 0, size, size);
@@ -113,7 +114,7 @@ function renderToolbarIconImageData(size, count) {
 async function updateBadgeForTab(tabId, count) {
   try {
     if (!tabId) return;
-    // Always clear Chrome's oversized native badge in favor of our compact bottom-right icon counter
+    // Always clear Chrome's oversized native badge in favor of our custom bottom-right icon counter
     await chrome.action.setBadgeText({ tabId, text: "" });
     if (count > 0 && typeof OffscreenCanvas !== "undefined") {
       await chrome.action.setIcon({
@@ -121,6 +122,7 @@ async function updateBadgeForTab(tabId, count) {
         imageData: {
           16: renderToolbarIconImageData(16, count),
           32: renderToolbarIconImageData(32, count),
+          48: renderToolbarIconImageData(48, count),
         },
       });
     } else {

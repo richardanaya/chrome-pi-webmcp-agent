@@ -25,19 +25,16 @@ const STORAGE_PERMS_KEY = "pi_webmcp_permissions_v1";
 const STORAGE_DEVICE_ID = "pi_webmcp_device_id_v1";
 
 const POLICY_LABELS = {
-  "ask-mutating": "Ask mutating",
-  "ask-always": "Ask all",
-  "auto-allow": "Always allow",
+  "ask-mutating": "Mutating",
+  "ask-always": "Always",
+  "auto-allow": "All",
 };
 
 // DOM References
 const el = {
-  btnRefresh: document.getElementById("btn-refresh"),
   btnNewChat: document.getElementById("btn-new-chat"),
   pageDot: document.getElementById("page-dot"),
   pageOrigin: document.getElementById("page-origin"),
-  pageSourceBadge: document.getElementById("page-source-badge"),
-  pageToolsPill: document.getElementById("page-tools-pill"),
   tabButtons: Array.from(document.querySelectorAll(".tab-btn")),
   tabToolsCount: document.getElementById("tab-tools-count"),
   tabConfigDot: document.getElementById("tab-config-dot"),
@@ -47,12 +44,6 @@ const el = {
   viewTools: document.getElementById("view-tools"),
   viewConfig: document.getElementById("view-config"),
 
-  btnModelPill: document.getElementById("btn-model-pill"),
-  modelPillDot: document.getElementById("model-pill-dot"),
-  modelPillText: document.getElementById("model-pill-text"),
-  btnCodemodePill: document.getElementById("btn-codemode-pill"),
-  quickThinking: document.getElementById("quick-thinking"),
-  btnPolicyPill: document.getElementById("btn-policy-pill"),
   chatFeed: document.getElementById("chat-feed"),
   chatForm: document.getElementById("chat-form"),
   chatInput: document.getElementById("chat-input"),
@@ -64,7 +55,6 @@ const el = {
   toolsSearch: document.getElementById("tools-search"),
   btnToolsAll: document.getElementById("btn-tools-all"),
   btnToolsNone: document.getElementById("btn-tools-none"),
-  toolsSummary: document.getElementById("tools-summary"),
   toolsList: document.getElementById("tools-list"),
 
   configReadyBadge: document.getElementById("config-ready-badge"),
@@ -98,6 +88,7 @@ const el = {
   cfgCustomReasoning: document.getElementById("cfg-custom-reasoning"),
   cfgApiKey: document.getElementById("cfg-api-key"),
   cfgKeyStatus: document.getElementById("cfg-key-status"),
+  btnGetKey: document.getElementById("btn-get-key"),
   btnToggleKey: document.getElementById("btn-toggle-key"),
   cfgKeyStorage: document.getElementById("cfg-key-storage"),
   cfgThinking: document.getElementById("cfg-thinking"),
@@ -390,12 +381,11 @@ function getEnabledTools() {
 
 let retryInspectTimer = null;
 
-async function inspectActiveTab({ spin = false, isRetry = false } = {}) {
+async function inspectActiveTab({ isRetry = false } = {}) {
   if (!isRetry) {
     clearTimeout(retryInspectTimer);
     retryInspectTimer = null;
   }
-  if (spin) el.btnRefresh.classList.add("spinning");
   try {
     const res = await chrome.runtime.sendMessage({ type: "INSPECT_ACTIVE_TAB" });
     const prevOrigin = state.page?.origin || "";
@@ -426,8 +416,6 @@ async function inspectActiveTab({ spin = false, isRetry = false } = {}) {
     el.pageOrigin.textContent = "Unable to inspect tab";
     el.pageDot.className = "status-dot warn";
     showToast(err?.message || "Failed to inspect active tab", "error");
-  } finally {
-    if (spin) setTimeout(() => el.btnRefresh.classList.remove("spinning"), 320);
   }
 }
 
@@ -451,7 +439,7 @@ function renderPageStrip() {
   const total = state.tools.length;
   const enabled = getEnabledTools().length;
 
-  let displayOrigin = state.page.origin || state.page.url || "No active tab";
+  let displayOrigin = state.page.origin || state.page.url || "No tab";
   try {
     if (state.page.origin) {
       displayOrigin = new URL(state.page.origin).host;
@@ -460,96 +448,36 @@ function renderPageStrip() {
     // Keep raw origin
   }
 
-  el.pageOrigin.textContent = state.restricted ? "Restricted Chrome page" : displayOrigin;
-  el.pageOrigin.title = state.page.url || "";
-
-  el.pageDot.className = `status-dot ${total > 0 ? "live" : state.restricted ? "warn" : "idle"}`;
-
   const source = state.page.discoverySource || "none";
-  el.pageSourceBadge.textContent =
-    source.includes("shim")
-      ? "WebMCP shim"
-      : source.includes("document.modelContext")
-        ? "WebMCP native"
-        : source === "declarative-form"
-          ? "HTML forms"
-          : source === "restricted"
-            ? "restricted"
-            : "no WebMCP";
-  el.pageSourceBadge.className = `micro-pill ${total > 0 ? "emerald" : "muted"}`;
-
-  el.pageToolsPill.textContent =
-    total === enabled ? `${total} tool${total === 1 ? "" : "s"}` : `${enabled}/${total} tools`;
-  el.tabToolsCount.textContent = String(total);
+  el.pageOrigin.textContent = state.restricted ? "Restricted page" : displayOrigin;
+  el.pageOrigin.title = [state.page.url, source !== "none" ? `WebMCP: ${source}` : "No WebMCP"].filter(Boolean).join(" · ");
+  el.pageDot.className = `status-dot ${total > 0 ? "live" : state.restricted ? "warn" : "idle"}`;
+  el.tabToolsCount.textContent = total === enabled ? String(total) : `${enabled}/${total}`;
 }
 
 function updateModelBar() {
   const ready = isModelConfiguredAndReady();
   const model = piController.model;
-  el.modelPillDot.classList.toggle("ready", ready);
   el.tabConfigDot.classList.toggle("hidden", ready);
 
-  if (model && ready) {
-    const providerMeta = getProviderMeta(model.provider);
-    el.modelPillText.textContent = `${providerMeta?.name || model.provider} · ${model.id}`;
-  } else if (model) {
-    const providerMeta = getProviderMeta(model.provider);
-    el.modelPillText.textContent =
-      getAuthMode(model.provider) === "subscription"
-        ? `Sign in to ${providerMeta?.name || model.provider}…`
-        : `Add key for ${model.provider}…`;
-  } else {
-    el.modelPillText.textContent = "Configure model…";
-  }
-
-  // Thinking level selectors
+  // Thinking level selector (Config tab)
   const levels = model ? getSupportedThinkingLevels(model) : ["off"];
-  const syncSelect = (selectEl, prefix = "") => {
-    selectEl.textContent = "";
-    for (const lvl of levels) {
-      const opt = document.createElement("option");
-      opt.value = lvl;
-      opt.textContent = prefix ? `${prefix}${lvl}` : lvl;
-      selectEl.appendChild(opt);
-    }
-    selectEl.value = levels.includes(state.config.thinkingLevel) ? state.config.thinkingLevel : levels[0];
-    selectEl.disabled = levels.length <= 1;
-  };
-  syncSelect(el.quickThinking, "Think: ");
-  syncSelect(el.cfgThinking, "");
+  el.cfgThinking.textContent = "";
+  for (const lvl of levels) {
+    const opt = document.createElement("option");
+    opt.value = lvl;
+    opt.textContent = lvl;
+    el.cfgThinking.appendChild(opt);
+  }
+  el.cfgThinking.value = levels.includes(state.config.thinkingLevel) ? state.config.thinkingLevel : levels[0];
+  el.cfgThinking.disabled = levels.length <= 1;
 
   const cmMode = state.config.codemodeMode || "only";
-  el.btnCodemodePill.textContent = cmMode === "only" ? "Code" : cmMode === "on" ? "Code+" : "Direct";
-  el.btnCodemodePill.classList.toggle("active-mono", cmMode !== "off");
-  el.btnCodemodePill.title =
-    cmMode === "only"
-      ? "Codemode ONLY — all WebMCP tools exposed via codemode JS sandbox (click to switch)"
-      : cmMode === "on"
-        ? "Codemode + Direct tools enabled (click to switch)"
-        : "Direct tools only — codemode off (click to enable)";
   el.cfgCodemodeBadge.textContent = cmMode === "only" ? "ONLY" : cmMode === "on" ? "HYBRID" : "OFF";
   el.cfgCodemodeBadge.className = `micro-pill ${cmMode !== "off" ? "accent" : "muted"}`;
 
-  const siteDanger = piController.isOriginDangerouslyAllowed(state.page?.origin);
-  if (siteDanger) {
-    el.btnPolicyPill.textContent = "ALLOW ALL (site)";
-    el.btnPolicyPill.classList.add("danger-active");
-    el.btnPolicyPill.title = `Dangerously allow all is active for ${state.page.origin} — click to manage`;
-  } else if (state.config.approvalPolicy === "auto-allow") {
-    el.btnPolicyPill.textContent = "ALLOW ALL";
-    el.btnPolicyPill.classList.add("danger-active");
-    el.btnPolicyPill.title = "Global always allow all mode is active — click to manage";
-  } else {
-    el.btnPolicyPill.textContent = POLICY_LABELS[state.config.approvalPolicy] || "Ask mutating";
-    el.btnPolicyPill.classList.remove("danger-active");
-    el.btnPolicyPill.title = "Tool approval security policy";
-  }
-  el.configReadyBadge.textContent = ready
-    ? "Ready"
-    : getAuthMode(state.config.provider) === "subscription"
-      ? "Sign-in needed"
-      : "Key needed";
-  el.configReadyBadge.className = `micro-pill ${ready ? "emerald" : "amber"}`;
+  el.configReadyBadge.textContent = ready ? "Ready" : "Unset";
+  el.configReadyBadge.className = `micro-pill ${ready ? "emerald" : "muted"}`;
 }
 
 function formatHost(origin) {
@@ -566,35 +494,26 @@ function renderSitePermissionsUI() {
   const host = formatHost(origin);
   const siteDanger = piController.isOriginDangerouslyAllowed(origin);
 
-  el.cfgCurrentOrigin.textContent = host || "No active webpage";
+  el.cfgCurrentOrigin.textContent = host || "No active site";
   el.sitePermissionBox.classList.toggle("danger-active", siteDanger);
-  el.cfgSiteStatus.textContent = !origin
-    ? "Unavailable"
-    : siteDanger
-      ? "ALL ALLOWED"
-      : "Prompting";
+  el.cfgSiteStatus.textContent = !origin ? "—" : siteDanger ? "ALL ALLOWED" : "Prompt";
   el.cfgSiteStatus.className = `micro-pill ${siteDanger ? "rose" : "muted"}`;
 
   el.btnToggleSiteDanger.disabled = !origin || state.restricted;
   el.btnToggleSiteDanger.classList.toggle("active", siteDanger);
   el.btnToggleSiteDanger.textContent = !origin
-    ? "Open a webpage to configure per-site rules"
+    ? "Open a webpage"
     : siteDanger
-      ? `Revoke dangerously allow all on ${host}`
-      : `Dangerously allow all on ${host}`;
+      ? `Revoke allow all (${host})`
+      : `Allow all on ${host}`;
 
   const { alwaysAllowedTools, dangerouslyAllowedOrigins } = piController.getPersistentPermissions();
   const totalSaved = alwaysAllowedTools.length + dangerouslyAllowedOrigins.length;
-  el.savedPermsCount.textContent = `${totalSaved} saved`;
+  el.savedPermsCount.textContent = String(totalSaved);
   el.savedPermsList.textContent = "";
+  el.savedPermsWrap.classList.toggle("hidden", totalSaved === 0);
 
-  if (totalSaved === 0) {
-    const empty = document.createElement("div");
-    empty.className = "field-meta";
-    empty.textContent = "No permanent site or tool allow rules saved yet.";
-    el.savedPermsList.appendChild(empty);
-    return;
-  }
+  if (totalSaved === 0) return;
 
   for (const allowedOrigin of dangerouslyAllowedOrigins) {
     const row = document.createElement("div");
@@ -664,80 +583,26 @@ function renderEmptyStateIfNeeded() {
   el.chatFeed.textContent = "";
 
   const ready = isModelConfiguredAndReady();
-  const enabledTools = getEnabledTools();
-
   const card = document.createElement("div");
   card.className = "empty-state";
 
-  const eyebrow = document.createElement("div");
-  eyebrow.className = "empty-eyebrow";
-  eyebrow.textContent = ready ? "Pi Agent · Ready" : "Quick Setup";
-
-  const title = document.createElement("h1");
-  title.className = "empty-title";
-
-  const desc = document.createElement("p");
-  desc.className = "empty-desc";
-
   if (!ready) {
-    title.textContent = "Configure your Pi model to start";
-    desc.textContent =
-      "Pi runs directly inside this Chrome extension with zero local server. Pick a provider and API key or sign in with a Claude, ChatGPT, or SuperGrok subscription in Config.";
+    const title = document.createElement("h1");
+    title.className = "empty-title";
+    title.textContent = "No model configured";
 
     const cta = document.createElement("button");
     cta.type = "button";
-    cta.className = "btn-primary";
-    cta.textContent = "Configure Model & Credentials →";
+    cta.className = "btn-primary sm";
+    cta.textContent = "Configure";
     cta.addEventListener("click", () => switchTab("config"));
 
-    card.append(eyebrow, title, desc, cta);
-  } else if (enabledTools.length > 0) {
-    let host = state.page.origin || "this page";
-    try {
-      host = new URL(state.page.origin).host;
-    } catch {
-      // keep raw
-    }
-    title.textContent = `Control ${host} with Pi`;
-    desc.textContent = `${enabledTools.length} WebMCP tool${enabledTools.length === 1 ? "" : "s"} exposed from this page. Ask Pi in plain English — mutating actions honor your approval policy.`;
-
-    const chips = document.createElement("div");
-    chips.className = "prompt-chips";
-
-    const readOnlyTool = enabledTools.find((t) => t.annotations?.readOnlyHint);
-    const suggestions = [
-      "Summarize what WebMCP tools this webpage exposes and what we can do.",
-      readOnlyTool
-        ? `Run ${readOnlyTool.name} and explain the current state.`
-        : "Inspect the current state of this page using its read-only tools.",
-    ];
-
-    for (const text of suggestions) {
-      const btn = document.createElement("button");
-      btn.type = "button";
-      btn.className = "prompt-chip";
-      btn.textContent = text;
-      btn.addEventListener("click", () => {
-        el.chatInput.value = text;
-        submitUserPrompt();
-      });
-      chips.appendChild(btn);
-    }
-
-    card.append(eyebrow, title, desc, chips);
+    card.append(title, cta);
   } else {
-    title.textContent = "No WebMCP tools detected on this tab";
-    desc.textContent = state.restricted
-      ? "Switch to any http:// or https:// webpage that registers WebMCP tools (e.g. your site on localhost:8080)."
-      : "This page hasn't registered tools via document.modelContext or declarative <form toolname> yet. Reload the page after enabling this extension or open a WebMCP-enabled site.";
-
-    const refreshBtn = document.createElement("button");
-    refreshBtn.type = "button";
-    refreshBtn.className = "btn-ghost";
-    refreshBtn.textContent = "Re-scan Active Tab";
-    refreshBtn.addEventListener("click", () => inspectActiveTab({ spin: true }));
-
-    card.append(eyebrow, title, desc, refreshBtn);
+    const desc = document.createElement("p");
+    desc.className = "empty-desc";
+    desc.textContent = "No messages yet.";
+    card.append(desc);
   }
 
   el.chatFeed.appendChild(card);
@@ -776,14 +641,6 @@ function createAssistantTurnView() {
 
   head.append(label, statusSpan);
 
-  const thinkingDetails = document.createElement("details");
-  thinkingDetails.className = "thinking-card hidden";
-  const thinkingSummary = document.createElement("summary");
-  thinkingSummary.textContent = "Reasoning trace";
-  const thinkingContent = document.createElement("div");
-  thinkingContent.className = "thinking-content";
-  thinkingDetails.append(thinkingSummary, thinkingContent);
-
   const toolsContainer = document.createElement("div");
   toolsContainer.style.display = "flex";
   toolsContainer.style.flexDirection = "column";
@@ -798,22 +655,57 @@ function createAssistantTurnView() {
   const usageEl = document.createElement("div");
   usageEl.className = "msg-usage hidden";
 
-  wrap.append(head, thinkingDetails, toolsContainer, body, errorBox, usageEl);
+  wrap.append(head, toolsContainer, body, errorBox, usageEl);
   el.chatFeed.appendChild(wrap);
   scrollChatToBottom();
 
   return {
     wrap,
     statusSpan,
-    thinkingDetails,
-    thinkingContent,
     toolsContainer,
     body,
     errorBox,
     usageEl,
     textBuffer: "",
-    thinkingBuffer: "",
   };
+}
+
+function formatDuration(ms) {
+  if (typeof ms !== "number" || Number.isNaN(ms)) return "";
+  return ms >= 1000 ? `${(ms / 1000).toFixed(1)}s` : `${Math.round(ms)}ms`;
+}
+
+function updateToolCardHeader(entry) {
+  const calls = entry.nestedCalls ? [...entry.nestedCalls.values()] : [];
+  const runningCall = calls.find((c) => c.status === "running");
+
+  if (entry.status === "running") {
+    entry.card.className = "tool-call-card running";
+    if (entry.isCodemode) {
+      entry.nameSpan.textContent = runningCall ? `${runningCall.toolName}…` : "Running…";
+      entry.statusEl.textContent = calls.length > 0 ? `${calls.length}` : "";
+    } else {
+      entry.nameSpan.textContent = `${entry.rawName || "tool"}…`;
+      entry.statusEl.textContent = "";
+    }
+    return;
+  }
+
+  entry.card.className = `tool-call-card ${entry.isError ? "error" : "done"}`;
+  const dur = formatDuration(entry.durationMs);
+  if (entry.isCodemode) {
+    if (calls.length === 1) {
+      entry.nameSpan.textContent = calls[0].toolName;
+    } else if (calls.length > 1) {
+      entry.nameSpan.textContent = `${calls.length} actions`;
+    } else {
+      entry.nameSpan.textContent = "script";
+    }
+    entry.statusEl.textContent = entry.isError ? (dur ? `failed · ${dur}` : "failed") : dur;
+  } else {
+    entry.nameSpan.textContent = entry.rawName || "tool";
+    entry.statusEl.textContent = entry.isError ? (dur ? `failed · ${dur}` : "failed") : dur;
+  }
 }
 
 function handleNestedToolEvent(nested) {
@@ -821,6 +713,7 @@ function handleNestedToolEvent(nested) {
   if (!entry) return;
   if (!entry.nestedCalls) entry.nestedCalls = new Map();
   entry.nestedCalls.set(nested.callId, nested);
+  updateToolCardHeader(entry);
   renderToolCardBody(entry);
   scrollChatToBottom();
 }
@@ -832,7 +725,7 @@ function renderToolCardBody(entry) {
   if (isCodemode) {
     const codeLabel = document.createElement("div");
     codeLabel.className = "json-section-label";
-    codeLabel.textContent = "JavaScript (MV3 Sandbox)";
+    codeLabel.textContent = "Script";
     const codePre = document.createElement("pre");
     codePre.className = "json-pre";
     codePre.textContent = String(entry.args?.code || "");
@@ -842,7 +735,7 @@ function renderToolCardBody(entry) {
     if (calls.length > 0) {
       const nestedLabel = document.createElement("div");
       nestedLabel.className = "json-section-label";
-      nestedLabel.textContent = `WebMCP Calls (${calls.length})`;
+      nestedLabel.textContent = `Calls (${calls.length})`;
       const list = document.createElement("div");
       list.className = "nested-calls-list";
       for (const c of calls) {
@@ -850,15 +743,16 @@ function renderToolCardBody(entry) {
         row.className = "nested-call-row";
         const nm = document.createElement("span");
         nm.className = "nested-call-name";
-        nm.textContent = `tools.${c.toolName}()`;
+        nm.textContent = c.toolName;
         const meta = document.createElement("span");
         meta.className = `nested-call-meta ${c.status === "error" ? "err" : ""}`;
+        const d = formatDuration(c.durationMs);
         meta.textContent =
           c.status === "running"
             ? "running…"
             : c.status === "error"
-              ? `error${typeof c.durationMs === "number" ? ` · ${c.durationMs}ms` : ""}`
-              : `ok${typeof c.durationMs === "number" ? ` · ${c.durationMs}ms` : ""}`;
+              ? d ? `error · ${d}` : "error"
+              : d || "ok";
         row.append(nm, meta);
         list.appendChild(row);
       }
@@ -895,41 +789,62 @@ function createOrUpdateToolCard(toolCallId, { toolName, args, status, result, is
   if (!entry) {
     const card = document.createElement("details");
     card.className = "tool-call-card running";
-    if (isCodemode) card.open = true;
+    // Always collapsed by default; expand only when clicked by the user
 
     const summary = document.createElement("summary");
     const left = document.createElement("div");
     left.className = "tool-call-left";
 
-    const badge = document.createElement("span");
-    badge.className = "micro-pill accent";
-    badge.textContent = isCodemode ? "CODEMODE" : "WebMCP";
+    const indicator = document.createElement("span");
+    indicator.className = "tool-call-indicator";
+    indicator.setAttribute("aria-hidden", "true");
 
     const nameSpan = document.createElement("span");
     nameSpan.className = "tool-call-name";
-    nameSpan.textContent = isCodemode ? "script" : toolName || "tool";
 
-    left.append(badge, nameSpan);
+    left.append(indicator, nameSpan);
+
+    const right = document.createElement("div");
+    right.className = "tool-call-right";
 
     const statusEl = document.createElement("span");
     statusEl.className = "tool-call-status";
-    statusEl.textContent = "running…";
 
-    summary.append(left, statusEl);
+    const chevron = document.createElement("span");
+    chevron.className = "tool-call-chevron";
+    chevron.textContent = "›";
+    chevron.setAttribute("aria-hidden", "true");
+
+    right.append(statusEl, chevron);
+    summary.append(left, right);
 
     const bodyEl = document.createElement("div");
     bodyEl.className = "tool-call-body";
 
     card.append(summary, bodyEl);
     turn.toolsContainer.appendChild(card);
-    entry = { card, nameSpan, statusEl, bodyEl, args: args || {}, isCodemode, nestedCalls: new Map() };
+    entry = {
+      card,
+      nameSpan,
+      statusEl,
+      bodyEl,
+      rawName: toolName || "tool",
+      args: args || {},
+      status: "running",
+      isError: false,
+      durationMs: undefined,
+      isCodemode,
+      nestedCalls: new Map(),
+    };
     state.toolCardMap.set(toolCallId, entry);
   }
 
-  if (toolName && !entry.isCodemode) entry.nameSpan.textContent = toolName;
+  if (toolName && !entry.isCodemode) entry.rawName = toolName;
   if (args !== undefined) entry.args = args;
   if (result !== undefined) entry.result = result;
-  if (isError !== undefined) entry.isError = isError;
+  if (isError !== undefined) entry.isError = Boolean(isError);
+  if (durationMs !== undefined) entry.durationMs = durationMs;
+  if (status) entry.status = status;
 
   if (Array.isArray(nestedCalls) && nestedCalls.length > 0 && entry.nestedCalls.size === 0) {
     nestedCalls.forEach((nc, idx) => {
@@ -942,17 +857,7 @@ function createOrUpdateToolCard(toolCallId, { toolName, args, status, result, is
     });
   }
 
-  if (status === "done") {
-    entry.card.className = `tool-call-card ${isError ? "error" : "done"}`;
-    const msText = typeof durationMs === "number" ? ` · ${durationMs}ms` : "";
-    const callCount = entry.isCodemode ? entry.nestedCalls?.size || 0 : 0;
-    const callSuffix = entry.isCodemode && callCount > 0 ? `${callCount} call${callCount === 1 ? "" : "s"}` : isError ? "failed" : "ok";
-    entry.statusEl.textContent = `${callSuffix}${msText}`;
-  } else if (status === "running") {
-    entry.card.className = "tool-call-card running";
-    entry.statusEl.textContent = "running…";
-  }
-
+  updateToolCardHeader(entry);
   renderToolCardBody(entry);
   scrollChatToBottom();
 }
@@ -973,7 +878,7 @@ function requestInlineApproval({ toolName, origin, annotations, args, signal }) 
 
     const title = document.createElement("div");
     title.className = "approval-title";
-    title.textContent = `Approve WebMCP call: ${toolName}`;
+    title.textContent = toolName;
 
     const originEl = document.createElement("span");
     originEl.className = "approval-origin";
@@ -1030,46 +935,47 @@ function requestInlineApproval({ toolName, origin, annotations, args, signal }) 
     const btnOnce = document.createElement("button");
     btnOnce.type = "button";
     btnOnce.className = "btn-approve sm";
-    btnOnce.textContent = "Approve once";
-    btnOnce.addEventListener("click", () => finish("allow-once", "Approved once"));
+    btnOnce.textContent = "Allow";
+    btnOnce.addEventListener("click", () => finish("allow-once", "Allowed"));
 
     const btnAlwaysTool = document.createElement("button");
     btnAlwaysTool.type = "button";
     btnAlwaysTool.className = "btn-ghost sm";
-    btnAlwaysTool.textContent = "Always allow tool";
+    btnAlwaysTool.textContent = "Always tool";
     btnAlwaysTool.addEventListener("click", async () => {
       piController.addAlwaysAllowedTool(origin, toolName);
       await savePersistentPermissions();
-      finish("always-allow-tool", `Always allowed "${toolName}" on ${hostLabel}`);
+      finish("always-allow-tool", `Always: ${toolName}`);
     });
 
     const btnSession = document.createElement("button");
     btnSession.type = "button";
     btnSession.className = "btn-ghost sm";
-    btnSession.textContent = "Allow session";
-    btnSession.addEventListener("click", () => finish("allow-session", "Allowed for session"));
+    btnSession.textContent = "Session";
+    btnSession.addEventListener("click", () => finish("allow-session", "Session"));
 
     const btnDangerSite = document.createElement("button");
     btnDangerSite.type = "button";
     btnDangerSite.className = "btn-danger-outline sm";
-    btnDangerSite.textContent = `Dangerously allow all on ${hostLabel}`;
+    btnDangerSite.textContent = `Allow all (${hostLabel})`;
     btnDangerSite.addEventListener("click", async () => {
       piController.setOriginDangerouslyAllowed(origin, true);
       await savePersistentPermissions();
-      finish("dangerously-allow-origin", `Dangerously allowing all tools on ${hostLabel}`);
+      finish("dangerously-allow-origin", `All allowed: ${hostLabel}`);
     });
 
     const btnDeny = document.createElement("button");
     btnDeny.type = "button";
     btnDeny.className = "btn-ghost danger sm";
     btnDeny.textContent = "Deny";
-    btnDeny.addEventListener("click", () => finish("deny", "Denied by user"));
+    btnDeny.addEventListener("click", () => finish("deny", "Denied"));
 
     actions.append(btnOnce, btnAlwaysTool, btnSession, btnDangerSite, btnDeny);
     card.append(head, pills, argPre, actions);
     turn.toolsContainer.appendChild(card);
 
-    el.composerStatus.textContent = `Waiting for your approval on "${toolName}"…`;
+    el.composerStatus.textContent = `Approval required: ${toolName}`;
+    el.composerStatus.classList.remove("hidden");
     scrollChatToBottom();
   });
 }
@@ -1078,10 +984,38 @@ function setComposerStreamingState(streaming) {
   el.btnSend.classList.toggle("streaming", streaming);
   el.iconSend.classList.toggle("hidden", streaming);
   el.iconStop.classList.toggle("hidden", !streaming);
-  el.btnSend.title = streaming ? "Stop generation" : "Send prompt (Enter)";
-  el.composerStatus.textContent = streaming
-    ? `Pi streaming (${piController.model?.id || "model"})…`
-    : "Ready · in-browser Pi agent";
+  el.btnSend.title = streaming ? "Stop" : "Send";
+  el.composerStatus.textContent = streaming ? `Streaming (${piController.model?.id || "pi"})…` : "";
+  el.composerStatus.classList.toggle("hidden", !streaming);
+}
+
+function formatApiError(raw) {
+  let msg = String(raw || "Unknown error").trim();
+  let code = "";
+  let status = "";
+
+  // Unwrap single or double-encoded JSON error payloads (e.g. Google GenAI / OpenAI)
+  for (let depth = 0; depth < 3; depth++) {
+    if (!msg.startsWith("{")) break;
+    try {
+      const parsed = JSON.parse(msg);
+      const errObj = parsed?.error && typeof parsed.error === "object" ? parsed.error : parsed;
+      if (errObj?.code && !code) code = String(errObj.code);
+      if (errObj?.status && !status) status = String(errObj.status);
+      if (typeof errObj?.message === "string" && errObj.message.trim()) {
+        msg = errObj.message.trim();
+        continue;
+      }
+      break;
+    } catch {
+      break;
+    }
+  }
+
+  // Keep only the concise primary message (first paragraph / before bullet dump)
+  const firstLine = msg.split(/\n\s*\*/)[0].trim();
+  const prefix = [code, status].filter(Boolean).join(" ");
+  return prefix ? `${prefix}: ${firstLine}` : firstLine;
 }
 
 function handleAgentEvent(event) {
@@ -1106,20 +1040,7 @@ function handleAgentEvent(event) {
       if (!turn || !ae) break;
 
       if (ae.type === "thinking_start") {
-        turn.thinkingDetails.classList.remove("hidden");
-        turn.thinkingDetails.open = true;
-        turn.statusSpan.textContent = "reasoning…";
-      } else if (ae.type === "thinking_delta") {
-        turn.thinkingDetails.classList.remove("hidden");
-        turn.thinkingBuffer += ae.delta || "";
-        turn.thinkingContent.textContent = turn.thinkingBuffer;
-        scrollChatToBottom();
-      } else if (ae.type === "thinking_end") {
-        if (typeof ae.content === "string") {
-          turn.thinkingBuffer = ae.content;
-          turn.thinkingContent.textContent = turn.thinkingBuffer;
-        }
-        turn.thinkingDetails.open = false;
+        turn.statusSpan.textContent = "thinking…";
       } else if (ae.type === "text_delta") {
         turn.statusSpan.textContent = "streaming…";
         turn.textBuffer += ae.delta || "";
@@ -1148,7 +1069,8 @@ function handleAgentEvent(event) {
       }
 
       if (msg.stopReason === "error" && msg.errorMessage) {
-        turn.errorBox.textContent = msg.errorMessage;
+        turn.errorBox.textContent = formatApiError(msg.errorMessage);
+        turn.errorBox.title = msg.errorMessage;
         turn.errorBox.classList.remove("hidden");
         turn.statusSpan.textContent = "error";
       } else if (msg.stopReason === "aborted") {
@@ -1243,7 +1165,9 @@ async function submitUserPrompt() {
   } catch (err) {
     setComposerStreamingState(false);
     const turn = state.currentAssistantTurn || createAssistantTurnView();
-    turn.errorBox.textContent = err?.message || String(err);
+    const rawErr = err?.message || String(err);
+    turn.errorBox.textContent = formatApiError(rawErr);
+    turn.errorBox.title = rawErr;
     turn.errorBox.classList.remove("hidden");
     turn.statusSpan.textContent = "error";
     state.currentAssistantTurn = null;
@@ -1283,10 +1207,7 @@ function renderToolsList() {
       )
     : state.tools;
 
-  el.toolsSummary.textContent =
-    total === 0
-      ? "No WebMCP tools discovered on the active tab."
-      : `Exposing ${enabledCount} of ${total} WebMCP tool${total === 1 ? "" : "s"} to Pi (${state.page.discoverySource}).`;
+  el.toolsSearch.placeholder = total > 0 ? `Filter ${enabledCount}/${total} tools…` : "Filter tools…";
 
   el.toolsList.textContent = "";
 
@@ -1296,9 +1217,7 @@ function renderToolsList() {
     const p = document.createElement("p");
     p.className = "empty-desc";
     p.textContent =
-      total === 0
-        ? "Open any webpage with WebMCP (such as your local site on localhost:8080) and click Refresh."
-        : `No tools match "${state.toolSearchQuery}".`;
+      total === 0 ? "No WebMCP tools on this tab" : `No match for "${state.toolSearchQuery}"`;
     empty.appendChild(p);
     el.toolsList.appendChild(empty);
     return;
@@ -1387,7 +1306,7 @@ function renderToolsList() {
 
       const schemaLabel = document.createElement("div");
       schemaLabel.className = "json-section-label";
-      schemaLabel.textContent = "Input Schema";
+      schemaLabel.textContent = "Schema";
 
       const schemaPre = document.createElement("pre");
       schemaPre.className = "json-pre";
@@ -1395,7 +1314,7 @@ function renderToolsList() {
 
       const runnerLabel = document.createElement("div");
       runnerLabel.className = "json-section-label";
-      runnerLabel.textContent = "Manual Test Runner";
+      runnerLabel.textContent = "Run";
 
       const argsInput = document.createElement("textarea");
       argsInput.className = "tool-runner-textarea";
@@ -1407,7 +1326,7 @@ function renderToolsList() {
       const runBtn = document.createElement("button");
       runBtn.type = "button";
       runBtn.className = "btn-primary sm";
-      runBtn.textContent = "Run on Page";
+      runBtn.textContent = "Run";
 
       const runMeta = document.createElement("span");
       runMeta.className = "field-meta";
@@ -1472,15 +1391,14 @@ function populateModelSelectForProvider(providerId, filterText = "") {
       )
     : models;
 
-  el.cfgModelCount.textContent = `${filtered.length} of ${models.length} models`;
+  el.cfgModelCount.textContent = String(filtered.length);
   el.cfgModel.textContent = "";
 
   for (const m of filtered) {
     const opt = document.createElement("option");
     opt.value = m.id;
     const ctx = m.contextWindow ? ` · ${Math.round(m.contextWindow / 1000)}k` : "";
-    const reason = m.reasoning ? " · reasoning" : "";
-    opt.textContent = `${m.id}${ctx}${reason}`;
+    opt.textContent = `${m.id}${ctx}`;
     el.cfgModel.appendChild(opt);
   }
 
@@ -1546,12 +1464,15 @@ function updateConfigUI() {
   }
 
   el.cfgApiKey.placeholder = providerMeta?.keyPlaceholder || "Enter API key…";
+  const hasKeyUrl = Boolean(providerMeta?.keyUrl);
+  el.btnGetKey.classList.toggle("hidden", !hasKeyUrl);
+  el.btnGetKey.title = hasKeyUrl ? `Open ${providerMeta.keyUrl}` : "";
   const hasStoredKey = Boolean(state.keys[providerId]);
   el.cfgApiKey.value = state.keys[providerId] || "";
   el.cfgKeyStatus.textContent = hasStoredKey
     ? state.config.keyStorage === "local"
-      ? "Stored locally"
-      : "In session memory"
+      ? "Local"
+      : "Session"
     : providerMeta?.requiresKey
       ? "Required"
       : "Optional";
@@ -1733,36 +1654,13 @@ function wireEvents() {
     btn.addEventListener("click", () => switchTab(btn.dataset.tab));
   }
 
-  el.btnRefresh.addEventListener("click", () => inspectActiveTab({ spin: true }));
-  el.pageToolsPill.addEventListener("click", () => switchTab("tools"));
-  el.btnModelPill.addEventListener("click", () => switchTab("config"));
-  el.btnPolicyPill.addEventListener("click", () => switchTab("config"));
-  el.btnCodemodePill.addEventListener("click", async () => {
-    const order = ["only", "on", "off"];
-    const cur = state.config.codemodeMode || "only";
-    const next = order[(order.indexOf(cur) + 1) % order.length];
-    state.config.codemodeMode = next;
-    piController.setCodemodeMode(next);
-    await saveConfigToStorage();
-    updateModelBar();
-    updateConfigUI();
-    showToast(
-      next === "only"
-        ? "Codemode ONLY — all WebMCP tools exposed through codemode."
-        : next === "on"
-          ? "Codemode + Direct tools enabled."
-          : "Codemode disabled (Direct WebMCP tools only).",
-      "info"
-    );
-  });
-
   el.btnNewChat.addEventListener("click", () => {
     piController.resetSession();
     state.hasUserSentMessage = false;
     state.currentAssistantTurn = null;
     state.toolCardMap.clear();
     renderEmptyStateIfNeeded();
-    showToast("Started a fresh conversation.", "success");
+    showToast("New chat", "success");
   });
 
   el.chatForm.addEventListener("submit", (e) => {
@@ -1778,13 +1676,6 @@ function wireEvents() {
     }
   });
 
-  el.quickThinking.addEventListener("change", async () => {
-    state.config.thinkingLevel = el.quickThinking.value;
-    piController.setThinkingLevel(state.config.thinkingLevel);
-    await saveConfigToStorage();
-    updateModelBar();
-  });
-
   // Tools Tab Controls
   el.toolsSearch.addEventListener("input", () => {
     state.toolSearchQuery = el.toolsSearch.value;
@@ -1796,7 +1687,7 @@ function wireEvents() {
     syncToolsToPi();
     renderPageStrip();
     renderToolsList();
-    showToast("All discovered WebMCP tools exposed to Pi.", "success");
+    showToast("All tools exposed", "success");
   });
 
   el.btnToolsNone.addEventListener("click", () => {
@@ -1804,7 +1695,7 @@ function wireEvents() {
     syncToolsToPi();
     renderPageStrip();
     renderToolsList();
-    showToast("Paused all WebMCP tools on this tab.", "info");
+    showToast("All tools paused", "info");
   });
 
   // Config Tab Controls
@@ -1892,6 +1783,13 @@ function wireEvents() {
     populateModelSelectForProvider(state.config.provider, el.cfgModelFilter.value);
   });
 
+  el.btnGetKey.addEventListener("click", () => {
+    const providerMeta = getProviderMeta(state.config.provider);
+    if (!providerMeta?.keyUrl) return;
+    openExternalUrl(providerMeta.keyUrl);
+    el.cfgApiKey.focus();
+  });
+
   el.btnToggleKey.addEventListener("click", () => {
     const masked = el.cfgApiKey.type === "password";
     el.cfgApiKey.type = masked ? "text" : "password";
@@ -1934,12 +1832,12 @@ function wireEvents() {
     renderEmptyStateIfNeeded();
 
     if (isModelConfiguredAndReady()) {
-      showToast(`Activated ${piController.model.provider} / ${piController.model.id}`, "success");
+      showToast(`${piController.model.provider} / ${piController.model.id}`, "success");
       switchTab("chat");
     } else if (getAuthMode(provider) === "subscription") {
-      showToast("Model saved — sign in to your subscription account to start chatting.", "info");
+      showToast("Saved — sign in to chat", "info");
     } else {
-      showToast("Model saved — add an API key to start chatting.", "info");
+      showToast("Saved — add API key", "info");
     }
   });
 
@@ -1947,7 +1845,7 @@ function wireEvents() {
 
   el.btnResetApprovals.addEventListener("click", () => {
     piController.clearSessionApprovals();
-    showToast("Cleared session-only tool approvals.", "success");
+    showToast("Session approvals cleared", "success");
   });
 
   el.btnToggleSiteDanger.addEventListener("click", async () => {
@@ -1957,9 +1855,7 @@ function wireEvents() {
     piController.setOriginDangerouslyAllowed(origin, next);
     await savePersistentPermissions();
     showToast(
-      next
-        ? `Dangerously allowing ALL WebMCP tools on ${formatHost(origin)} (never ask again).`
-        : `Revoked dangerously allow all on ${formatHost(origin)}.`,
+      next ? `Allow all: ${formatHost(origin)}` : `Revoked: ${formatHost(origin)}`,
       next ? "info" : "success"
     );
   });
@@ -1968,7 +1864,7 @@ function wireEvents() {
     piController.clearPersistentPermissions();
     piController.clearSessionApprovals();
     await savePersistentPermissions();
-    showToast("Revoked all saved site and tool permissions.", "success");
+    showToast("Saved rules revoked", "success");
   });
 
   for (const radio of document.querySelectorAll('input[name="approval-policy"]')) {
@@ -1978,7 +1874,7 @@ function wireEvents() {
       piController.setApprovalPolicy(state.config.approvalPolicy);
       await saveConfigToStorage();
       updateModelBar();
-      showToast(`Approval policy set to ${POLICY_LABELS[state.config.approvalPolicy]}.`, "success");
+      showToast(`Approval: ${POLICY_LABELS[state.config.approvalPolicy]}`, "success");
     });
   }
 
@@ -1989,14 +1885,7 @@ function wireEvents() {
       piController.setCodemodeMode(state.config.codemodeMode);
       await saveConfigToStorage();
       updateModelBar();
-      showToast(
-        radio.value === "only"
-          ? "Codemode ONLY active (WebMCP tools exposed via codemode)."
-          : radio.value === "on"
-            ? "Codemode + Direct WebMCP tools active."
-            : "Direct WebMCP tools only (codemode off).",
-        "success"
-      );
+      showToast(`Codemode: ${radio.value}`, "success");
     });
   }
 
