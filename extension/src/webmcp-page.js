@@ -246,11 +246,17 @@ export async function discoverWebMcpToolsInPage() {
     // Ignore if head/meta cannot be queried
   }
 
+  const docTimeOrigin =
+    typeof performance !== "undefined" && typeof performance.timeOrigin === "number"
+      ? Math.round(performance.timeOrigin)
+      : 0;
+
   return {
     url: location.href,
     origin: location.origin,
     title: document.title,
     discoverySource: sources.length > 0 ? sources.join(" + ") : "none",
+    docTimeOrigin,
     theme: {
       themeColor,
       colorScheme,

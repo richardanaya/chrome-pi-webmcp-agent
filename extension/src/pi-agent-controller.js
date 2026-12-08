@@ -43,8 +43,15 @@ function createSessionId() {
  * - Human-in-the-loop approval gate (`ask-mutating` | `ask-always` | `auto-allow` + per-tool & per-origin persistent rules)
  * - Prompt-injection boundary framing on all webpage tool outputs
  */
-function normalizeOriginKey(origin) {
-  return origin && typeof origin === "string" ? origin : "__none__";
+export function makeSessionKey(tabId, origin) {
+  const cleanOrigin = origin && typeof origin === "string" ? origin : "__none__";
+  return typeof tabId === "number" && Number.isFinite(tabId)
+    ? `${tabId}::${cleanOrigin}`
+    : cleanOrigin;
+}
+
+function normalizeOriginKey(key) {
+  return key && typeof key === "string" ? key : "__none__";
 }
 
 let queueEntryCounter = 0;
@@ -223,10 +230,16 @@ export class PiWebMcpController {
     }
 
     const prevOriginKey = this.activeOriginKey;
-    const nextOriginKey = normalizeOriginKey(nextPage.origin || "");
+    const nextOriginKey = makeSessionKey(nextPage.tabId, nextPage.origin || "");
     const originChanged = prevOriginKey !== nextOriginKey;
-    const session = this._getOrCreateSession(nextOriginKey);
 
+    // If this specific tab navigated away from an earlier origin, dispose its old
+    // session so returning to that origin on this tab later starts a fresh chat.
+    if (typeof nextPage.tabId === "number") {
+      this.disposeTabSessions(nextPage.tabId, { exceptKey: nextOriginKey });
+    }
+
+    const session = this._getOrCreateSession(nextOriginKey);
     session.page = nextPage;
 
     const usedNames = new Set();
@@ -746,6 +759,41 @@ export class PiWebMcpController {
     session.queuedSteering = [];
     session.agent?.clearAllQueues();
     session.agent?.abort();
+  }
+
+  disposeSession(originKey) {
+    const key = normalizeOriginKey(originKey);
+    const session = this.originSessions.get(key);
+    if (!session) return false;
+    session.queuedFollowUps = [];
+    session.queuedSteering = [];
+    session.codemodeStore = {};
+    session.sessionAllowedTools.clear();
+    if (session.agent) {
+      session.agent.clearAllQueues();
+      session.unsubscribe?.();
+      session.unsubscribe = null;
+      session.agent.abort();
+      session.agent = null;
+    }
+    this.originSessions.delete(key);
+    if (key === this.activeOriginKey) {
+      this._bindActiveSession(this._getOrCreateSession("__none__"));
+    }
+    return true;
+  }
+
+  disposeTabSessions(tabId, { exceptKey = null } = {}) {
+    if (typeof tabId !== "number") return [];
+    const prefix = `${tabId}::`;
+    const removed = [];
+    for (const key of [...this.originSessions.keys()]) {
+      if (key.startsWith(prefix) && key !== exceptKey) {
+        this.disposeSession(key);
+        removed.push(key);
+      }
+    }
+    return removed;
   }
 
   resetSession(originKey = this.activeOriginKey) {

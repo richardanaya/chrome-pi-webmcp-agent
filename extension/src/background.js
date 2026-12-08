@@ -223,6 +223,7 @@ async function inspectTab(tabId, windowId) {
           origin: payload.origin || "",
           title: payload.title || tab.title || "",
           discoverySource: payload.discoverySource || "none",
+          docTimeOrigin: typeof payload.docTimeOrigin === "number" ? payload.docTimeOrigin : 0,
           theme: payload.theme || { themeColor: "", colorScheme: "" },
         },
         capabilities: payload.capabilities || {},

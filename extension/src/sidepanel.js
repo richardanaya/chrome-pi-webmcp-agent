@@ -4,6 +4,7 @@ import {
   getModelsForProvider,
   getProviderMeta,
   getSupportedThinkingLevels,
+  makeSessionKey,
   PiWebMcpController,
   PROVIDER_CATALOG,
 } from "./pi-agent-controller.js";
@@ -141,6 +142,7 @@ const state = {
   credentials: {}, // { [providerId]: { type: "oauth", access, refresh, expires, ... } }
   login: null, // { providerId, flow, url, busy }
   chatSessions: new Map(), // originKey -> { originKey, container, hasUserSentMessage, currentAssistantTurn, toolCardMap, scrollTop }
+  tabDocState: new Map(), // tabId -> { originKey, docTimeOrigin }
 };
 
 let toastTimer = null;
@@ -500,8 +502,8 @@ function activateOriginChatView(nextOriginKey) {
   renderComposerQueue();
 }
 
-function resetChatView({ toast = false } = {}) {
-  const key = state.activeOriginKey;
+function resetChatView({ originKey = state.activeOriginKey, toast = false } = {}) {
+  const key = normalizeOriginKey(originKey);
   piController.resetSession(key);
   const session = getChatSession(key);
   session.hasUserSentMessage = false;
@@ -509,10 +511,23 @@ function resetChatView({ toast = false } = {}) {
   session.toolCardMap.clear();
   session.scrollTop = 0;
   session.container.textContent = "";
-  setComposerStreamingState(false);
-  renderComposerQueue();
+  if (key === state.activeOriginKey) {
+    setComposerStreamingState(false);
+    renderComposerQueue();
+  }
   renderEmptyStateIfNeeded(key);
   if (toast) showToast("New chat", "success");
+}
+
+function disposeTabChatViews(tabId, { exceptKey = null } = {}) {
+  if (typeof tabId !== "number") return;
+  const prefix = `${tabId}::`;
+  for (const [key, session] of [...state.chatSessions.entries()]) {
+    if (key.startsWith(prefix) && key !== exceptKey) {
+      session.container.remove();
+      state.chatSessions.delete(key);
+    }
+  }
 }
 
 function applyInspectionResult(res, { isRetry = false, retryCount = 0 } = {}) {
@@ -522,8 +537,36 @@ function applyInspectionResult(res, { isRetry = false, retryCount = 0 } = {}) {
   state.tools = Array.isArray(res?.tools) ? res.tools : [];
 
   const isTransientError = !res?.ok && state.page.discoverySource === "error";
-  const nextOriginKey = state.restricted ? "__none__" : normalizeOriginKey(state.page.origin || "");
+  const nextOriginKey = makeSessionKey(
+    state.page.tabId,
+    state.restricted ? "" : state.page.origin || ""
+  );
   const originChanged = !isTransientError && prevOriginKey !== nextOriginKey;
+
+  if (!isTransientError && typeof state.page.tabId === "number") {
+    // If this tab navigated to a different origin, dispose its old chat view so
+    // loading an origin fresh on a tab always starts a new chat.
+    disposeTabChatViews(state.page.tabId, { exceptKey: nextOriginKey });
+
+    // Detect page refresh/reload on the same tab & origin via document timeOrigin change
+    if (!state.restricted && state.page.docTimeOrigin) {
+      const prevDoc = state.tabDocState.get(state.page.tabId);
+      if (
+        prevDoc &&
+        prevDoc.originKey === nextOriginKey &&
+        prevDoc.docTimeOrigin &&
+        prevDoc.docTimeOrigin !== state.page.docTimeOrigin
+      ) {
+        resetChatView({ originKey: nextOriginKey });
+      }
+      state.tabDocState.set(state.page.tabId, {
+        originKey: nextOriginKey,
+        docTimeOrigin: state.page.docTimeOrigin,
+      });
+    } else if (state.restricted) {
+      state.tabDocState.delete(state.page.tabId);
+    }
+  }
 
   if (originChanged) {
     state.disabledToolNames.clear();
@@ -2260,9 +2303,40 @@ function wireEvents() {
     chrome.tabs.onUpdated.addListener((tabId, changeInfo, tab) => {
       if (!tab?.active) return;
       if (state.windowId !== null && tab.windowId !== state.windowId) return;
+
+      // Clear active origin history immediately when the user refreshes the current tab
+      if (
+        changeInfo.status === "loading" &&
+        changeInfo.discarded === undefined &&
+        tabId === state.page?.tabId &&
+        !state.restricted &&
+        state.page?.origin
+      ) {
+        let sameOriginReload = !changeInfo.url;
+        if (!sameOriginReload && changeInfo.url) {
+          try {
+            sameOriginReload = new URL(changeInfo.url).origin === state.page.origin;
+          } catch {
+            sameOriginReload = false;
+          }
+        }
+        if (sameOriginReload) {
+          resetChatView({ originKey: state.activeOriginKey });
+          state.tabDocState.delete(tabId);
+        }
+      }
+
       if (changeInfo.status === "complete" || changeInfo.url || changeInfo.discarded === false) {
         inspectActiveTab({ tabId });
       }
+    });
+  }
+
+  if (chrome.tabs?.onRemoved) {
+    chrome.tabs.onRemoved.addListener((tabId) => {
+      state.tabDocState.delete(tabId);
+      disposeTabChatViews(tabId);
+      piController.disposeTabSessions(tabId);
     });
   }
 

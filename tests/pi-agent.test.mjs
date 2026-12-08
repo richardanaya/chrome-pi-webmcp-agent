@@ -290,7 +290,7 @@ test("in-browser Pi Agent executes approved WebMCP tool and blocks denied tool",
   assert.equal(deniedExecuted, false);
 });
 
-test("PiWebMcpController keeps per-origin isolated history and only clears on explicit resetSession", () => {
+test("PiWebMcpController scopes sessions per (tabId, origin): isolates same-origin tabs, resets on reload/navigation, preserves on tab switch", () => {
   const controller = new PiWebMcpController({
     onEvent: () => {},
     onApprovalRequest: async () => "allow-once",
@@ -307,56 +307,86 @@ test("PiWebMcpController keeps per-origin isolated history and only clears on ex
   controller.setApiKey("xai", "xai-test-key");
   controller.setModel(model, "off");
 
-  // Origin A session
+  // Tab 1 on Origin A
   controller.updateWebMcpContext(
-    { tabId: 1, url: "https://site-a.example/page1", origin: "https://site-a.example", title: "Site A", discoverySource: "document.modelContext" },
+    { tabId: 1, url: "https://site-a.example/doc1", origin: "https://site-a.example", title: "Doc 1", discoverySource: "document.modelContext" },
     []
   );
-  const agentA = controller._ensureAgent();
-  const sessionIdA = controller.sessionId;
+  const agentTab1A = controller._ensureAgent();
+  const sessionIdTab1A = controller.sessionId;
   controller.sessionAllowedTools.add("https://site-a.example::secret_tool");
-  controller.originSessions.get("https://site-a.example").codemodeStore = { token: "from-A" };
-  agentA.state.messages = [
-    ...agentA.state.messages,
-    { role: "user", content: [{ type: "text", text: "Private data from Site A" }], timestamp: Date.now() },
+  controller.originSessions.get("1::https://site-a.example").codemodeStore = { token: "from-tab1" };
+  agentTab1A.state.messages = [
+    ...agentTab1A.state.messages,
+    { role: "user", content: [{ type: "text", text: "Private data from Tab 1" }], timestamp: Date.now() },
   ];
 
-  // Switch to Origin B -> completely isolated (sees zero data from Site A)
+  // Tab 3 ALSO on Origin A (multiple tabs open to the SAME origin) -> fresh independent chat!
+  const sameOriginTabRes = controller.updateWebMcpContext(
+    { tabId: 3, url: "https://site-a.example/doc2", origin: "https://site-a.example", title: "Doc 2", discoverySource: "document.modelContext" },
+    []
+  );
+  assert.equal(sameOriginTabRes.originChanged, true);
+  assert.notEqual(controller.sessionId, sessionIdTab1A);
+  const agentTab3A = controller._ensureAgent();
+  assert.notEqual(agentTab3A, agentTab1A);
+  assert.equal(agentTab3A.state.messages.some((m) => m.role === "user"), false);
+  assert.deepEqual(controller.originSessions.get("3::https://site-a.example").codemodeStore, {});
+  agentTab3A.state.messages = [
+    ...agentTab3A.state.messages,
+    { role: "user", content: [{ type: "text", text: "Tab 3 question" }], timestamp: Date.now() },
+  ];
+
+  // Tab 2 on Origin B -> completely isolated from both Tab 1 and Tab 3
   const crossRes = controller.updateWebMcpContext(
     { tabId: 2, url: "https://site-b.example/", origin: "https://site-b.example", title: "Site B", discoverySource: "document.modelContext" },
     []
   );
   assert.equal(crossRes.originChanged, true);
-  assert.notEqual(controller.sessionId, sessionIdA);
-  assert.equal(controller.sessionAllowedTools.size, 0);
-  const agentB = controller._ensureAgent();
-  assert.equal(agentB.state.messages.some((m) => m.role === "user"), false);
-  assert.deepEqual(controller.originSessions.get("https://site-b.example").codemodeStore, {});
-  assert.ok(agentB.state.systemPrompt.includes("https://site-b.example/"));
-  agentB.state.messages = [
-    ...agentB.state.messages,
+  const agentTab2B = controller._ensureAgent();
+  assert.equal(agentTab2B.state.messages.some((m) => m.role === "user"), false);
+  agentTab2B.state.messages = [
+    ...agentTab2B.state.messages,
     { role: "user", content: [{ type: "text", text: "Site B question" }], timestamp: Date.now() },
   ];
 
-  // Switch BACK to Origin A -> Site A's own history & store are preserved intact
+  // Switch BACK to Tab 1 on Origin A -> Tab 1's own history & store are preserved intact
   const backRes = controller.updateWebMcpContext(
-    { tabId: 1, url: "https://site-a.example/page2", origin: "https://site-a.example", title: "Site A Page 2", discoverySource: "document.modelContext" },
+    { tabId: 1, url: "https://site-a.example/doc1#section", origin: "https://site-a.example", title: "Doc 1", discoverySource: "document.modelContext" },
     []
   );
   assert.equal(backRes.originChanged, true);
-  assert.equal(controller.sessionId, sessionIdA);
-  assert.equal(controller.agent, agentA);
+  assert.equal(controller.sessionId, sessionIdTab1A);
+  assert.equal(controller.agent, agentTab1A);
   assert.equal(controller.sessionAllowedTools.size, 1);
-  assert.deepEqual(controller.originSessions.get("https://site-a.example").codemodeStore, { token: "from-A" });
-  assert.ok(agentA.state.messages.some((m) => m.role === "user" && m.content?.[0]?.text === "Private data from Site A"));
-  assert.equal(agentA.state.messages.some((m) => m.content?.[0]?.text === "Site B question"), false);
+  assert.deepEqual(controller.originSessions.get("1::https://site-a.example").codemodeStore, { token: "from-tab1" });
+  assert.ok(agentTab1A.state.messages.some((m) => m.role === "user" && m.content?.[0]?.text === "Private data from Tab 1"));
 
-  // Explicit New chat (resetSession) clears ONLY Origin A, leaving Origin B untouched
+  // Explicit New chat / refresh reset on Tab 1 clears ONLY Tab 1, leaving Tab 3 (same origin) and Tab 2 untouched
   controller.resetSession();
-  assert.notEqual(controller.sessionId, sessionIdA);
-  assert.equal(agentA.state.messages.some((m) => m.role === "user"), false);
-  assert.deepEqual(controller.originSessions.get("https://site-a.example").codemodeStore, {});
-  assert.ok(agentB.state.messages.some((m) => m.content?.[0]?.text === "Site B question"));
+  assert.notEqual(controller.sessionId, sessionIdTab1A);
+  assert.equal(agentTab1A.state.messages.some((m) => m.role === "user"), false);
+  assert.deepEqual(controller.originSessions.get("1::https://site-a.example").codemodeStore, {});
+  assert.ok(agentTab3A.state.messages.some((m) => m.content?.[0]?.text === "Tab 3 question"));
+  assert.ok(agentTab2B.state.messages.some((m) => m.content?.[0]?.text === "Site B question"));
+
+  // Navigating Tab 3 away to Origin C disposes Tab 3's Origin A session, so loading Origin A on Tab 3 again is a fresh chat
+  controller.updateWebMcpContext(
+    { tabId: 3, url: "https://site-c.example/", origin: "https://site-c.example", title: "Site C", discoverySource: "none" },
+    []
+  );
+  assert.equal(controller.originSessions.has("3::https://site-a.example"), false);
+  controller.updateWebMcpContext(
+    { tabId: 3, url: "https://site-a.example/doc2", origin: "https://site-a.example", title: "Doc 2", discoverySource: "none" },
+    []
+  );
+  const freshAgentTab3A = controller._ensureAgent();
+  assert.notEqual(freshAgentTab3A, agentTab3A);
+  assert.equal(freshAgentTab3A.state.messages.some((m) => m.role === "user"), false);
+
+  // Closing Tab 2 disposes its session cleanly
+  controller.disposeTabSessions(2);
+  assert.equal(controller.originSessions.has("2::https://site-b.example"), false);
 });
 
 test("PiWebMcpController queues follow-up messages and promotes them to steering guidance", () => {
