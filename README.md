@@ -8,7 +8,9 @@ No local bridge daemon, no open localhost ports, and no shell/filesystem access.
 
 ## Features
 
-- **In-Browser Pi Agent Runtime**: Runs `@earendil-works/pi-agent-core` (`Agent`) and `@earendil-works/pi-ai` natively inside Chrome's Side Panel with streaming responses, collapsible reasoning traces, multi-step tool execution, and abort/reset support.
+- **In-Browser Pi Agent Runtime**: Runs `@earendil-works/pi-agent-core` (`Agent`) and `@earendil-works/pi-ai` natively inside Chrome's Side Panel with streaming responses, collapsed Codemode & tool progress cards, clipboard image paste for vision models, follow-up & steering message queueing, one-click retry on failed turns, and abort/reset support.
+- **Per-Tab & Per-Origin Session Isolation**: Every `(tab, origin)` pair maintains its own isolated Pi conversation history, Codemode `store()`/`load()` state, and session approvals — switching tabs restores each tab's chat, refreshing a tab clears its history, and multiple tabs on the same origin stay completely independent.
+- **Adaptive Site Theming**: Automatically adapts the Side Panel palette to each website's standard `<meta name="theme-color">` and `<meta name="color-scheme">` metadata with WCAG AA contrast guarantees (defaulting to monochrome pitch-black when unset).
 - **Simple Model Configuration**: Pick from 600+ built-in models across **Anthropic**, **OpenAI**, **Google Gemini**, **OpenRouter**, **OpenCode Zen**, **OpenCode Go**, **Groq**, **xAI**, **DeepSeek**, and **Mistral**, or connect any **Custom / Local** OpenAI- or Anthropic-compatible endpoint (Ollama, LM Studio, vLLM, llama.cpp).
 - **Subscription Accounts**: Use an existing plan instead of an API key — **Claude Pro/Max**, **ChatGPT Plus/Pro**, or **SuperGrok / X Premium**. Sign-in runs in the browser (PKCE copy-code, loopback-URL paste, or device code), access tokens refresh automatically, and credentials follow the same session-only/local-only storage policy as API keys.
 - **Standard WebMCP Discovery & Control** (no page-private globals or app-specific mirrors):
@@ -33,14 +35,14 @@ No local bridge daemon, no open localhost ports, and no shell/filesystem access.
 ## Quick Start
 
 1. **Load the extension in Chrome**:
+   - Download and unzip the [latest release package](https://richardanaya.github.io/chrome-pi-webmcp-agent/) (or clone this repo and use the `extension/` folder)
    - Open `chrome://extensions`
    - Enable **Developer mode** (top right)
-   - Click **Load unpacked** and select:
-     `/home/wizard/Work/chrome-pi-webmcp-agent/extension`
-2. **Open a WebMCP-enabled webpage** (for example `http://localhost:8080`, and reload the tab once if it was already open before loading the extension so the `document_start` WebMCP shim is active if Chrome's flag is off).
+   - Click **Load unpacked** and select the unzipped extension folder (or `<repo>/extension`)
+2. **Open a WebMCP-enabled webpage** (reload the tab once if it was already open before loading the extension so the `document_start` WebMCP shim is active if Chrome's flag is off).
 3. **Click the Pi WebMCP toolbar icon** to open the Side Panel.
-4. **Configure a model**: Open the **Config** tab, pick a provider + model, then either enter an API key, sign in with a subscription account, or point **Custom / Local** to `http://localhost:11434/v1` for Ollama. Click **Save & Activate Model**.
-5. **Control the webpage**: Switch to **Chat** or inspect/test tools directly in the **Tools** tab.
+4. **Configure a model**: Open the **Config** tab, pick a provider + model, then either enter an API key, sign in with a subscription account, or point **Custom / Local** to `http://localhost:11434/v1` for Ollama. Click **Save**.
+5. **Control the webpage**: Switch to **Chat** (switch models anytime from the Chat dropdown, press `Enter` while thinking to queue follow-ups or `Enter` on an empty box to send them immediately as guidance, `Esc` to stop, `Ctrl+V` to paste screenshots) or inspect/test tools directly in the **Tools** tab.
 
 ## Subscription Accounts
 

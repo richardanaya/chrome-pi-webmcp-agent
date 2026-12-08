@@ -461,6 +461,24 @@ body {
   color: var(--text-strong);
   white-space: pre-wrap;
   word-break: break-word;
+  display: flex;
+  flex-direction: column;
+  gap: 6px;
+}
+
+.msg-user-images {
+  display: flex;
+  flex-wrap: wrap;
+  gap: 5px;
+}
+
+.msg-user-img {
+  max-width: 160px;
+  max-height: 110px;
+  border-radius: 5px;
+  border: 1px solid var(--border-subtle);
+  object-fit: cover;
+  display: block;
 }
 
 .msg-assistant {
@@ -504,6 +522,34 @@ body {
   color: var(--rose-text);
   font-family: var(--font-mono);
   font-size: 11px;
+  display: flex;
+  align-items: center;
+  justify-content: space-between;
+  gap: 8px;
+}
+
+.msg-error-text {
+  flex: 1;
+  min-width: 0;
+  word-break: break-word;
+}
+
+.msg-retry-btn {
+  flex-shrink: 0;
+  border: 1px solid var(--rose-border);
+  background: transparent;
+  color: var(--rose-text);
+  border-radius: 4px;
+  padding: 2px 7px;
+  font-family: var(--font-mono);
+  font-size: 10px;
+  font-weight: 600;
+  cursor: pointer;
+}
+
+.msg-retry-btn:hover {
+  background: var(--rose-hover);
+  color: var(--text-strong);
 }
 
 .msg-usage {
@@ -938,6 +984,54 @@ body {
 
 .queue-remove:hover {
   color: var(--text-strong);
+}
+
+.composer-attachments {
+  margin-bottom: 6px;
+  display: flex;
+  flex-wrap: wrap;
+  gap: 6px;
+}
+
+.attach-thumb {
+  position: relative;
+  width: 48px;
+  height: 48px;
+  border-radius: 6px;
+  overflow: hidden;
+  border: 1px solid var(--border-strong);
+  background: var(--bg-surface);
+  flex-shrink: 0;
+}
+
+.attach-thumb img {
+  width: 100%;
+  height: 100%;
+  object-fit: cover;
+  display: block;
+}
+
+.attach-remove {
+  position: absolute;
+  top: 2px;
+  right: 2px;
+  width: 16px;
+  height: 16px;
+  border-radius: 999px;
+  border: none;
+  background: var(--bg-base);
+  color: var(--text-strong);
+  font-family: var(--font-mono);
+  font-size: 11px;
+  line-height: 1;
+  display: grid;
+  place-items: center;
+  cursor: pointer;
+  opacity: 0.88;
+}
+
+.attach-remove:hover {
+  opacity: 1;
 }
 
 .composer-status {

@@ -677,6 +677,14 @@ export class PiWebMcpController {
     return Boolean(this._getActiveSession().agent?.state?.isStreaming);
   }
 
+  modelSupportsImages() {
+    if (!this.model) return false;
+    if (Array.isArray(this.model.input)) {
+      return this.model.input.includes("image");
+    }
+    return false;
+  }
+
   getQueuedMessages(originKey = this.activeOriginKey) {
     const session = this._getOrCreateSession(originKey);
     return [...session.queuedSteering, ...session.queuedFollowUps];
@@ -687,24 +695,43 @@ export class PiWebMcpController {
     return session.queuedFollowUps.length > 0;
   }
 
-  queueFollowUp(text, originKey = this.activeOriginKey) {
+  queueFollowUp(text, originKey = this.activeOriginKey, images = []) {
     const clean = String(text || "").trim();
-    if (!clean) return null;
+    const validImages = Array.isArray(images)
+      ? images.filter((img) => img && img.type === "image" && img.data && img.mimeType)
+      : [];
+    if (!clean && validImages.length === 0) return null;
     const session = this._getOrCreateSession(originKey);
     const agent = this._ensureAgent(session);
+    const content = [{ type: "text", text: clean }, ...validImages];
     const entry = {
       id: `q_${++queueEntryCounter}`,
       kind: "followUp",
       text: clean,
+      images: validImages,
       message: {
         role: "user",
-        content: [{ type: "text", text: clean }],
+        content,
         timestamp: Date.now(),
       },
     };
     session.queuedFollowUps.push(entry);
     agent.followUp(entry.message);
     return entry;
+  }
+
+  popLastQueuedMessage(originKey = this.activeOriginKey) {
+    const session = this._getOrCreateSession(originKey);
+    let item = null;
+    if (session.queuedFollowUps.length > 0) {
+      item = session.queuedFollowUps.pop();
+    } else if (session.queuedSteering.length > 0) {
+      item = session.queuedSteering.pop();
+    }
+    if (item) {
+      this._resyncAgentQueues(session);
+    }
+    return item;
   }
 
   promoteQueuedToGuidance(originKey = this.activeOriginKey) {
@@ -744,13 +771,44 @@ export class PiWebMcpController {
     return true;
   }
 
-  async prompt(text) {
+  async prompt(text, images = []) {
     const clean = String(text || "").trim();
-    if (!clean) return;
+    const validImages = Array.isArray(images)
+      ? images.filter((img) => img && img.type === "image" && img.data && img.mimeType)
+      : [];
+    if (!clean && validImages.length === 0) return;
     const session = this._getActiveSession();
     const agent = this._ensureAgent(session);
     this._syncAgentToolsAndPrompt(session);
-    await agent.prompt(clean);
+    await agent.prompt(clean, validImages.length > 0 ? validImages : undefined);
+  }
+
+  async retryLastTurn(originKey = this.activeOriginKey, fallbackPrompt = null) {
+    const session = this._getOrCreateSession(originKey);
+    if (session.agent?.state?.isStreaming) return false;
+    const agent = this._ensureAgent(session);
+    this._syncAgentToolsAndPrompt(session);
+
+    const msgs = Array.isArray(agent.state.messages) ? [...agent.state.messages] : [];
+    const last = msgs[msgs.length - 1];
+    if (last && last.role === "assistant" && (last.stopReason === "error" || last.stopReason === "aborted")) {
+      msgs.pop();
+      agent.state.messages = msgs;
+    }
+
+    const newLast = msgs[msgs.length - 1];
+    if (newLast && (newLast.role === "user" || newLast.role === "toolResult")) {
+      await agent.continue();
+      return true;
+    }
+    if (fallbackPrompt && (fallbackPrompt.text || fallbackPrompt.images?.length)) {
+      await agent.prompt(
+        String(fallbackPrompt.text || "").trim(),
+        fallbackPrompt.images?.length ? fallbackPrompt.images : undefined
+      );
+      return true;
+    }
+    return false;
   }
 
   abort() {

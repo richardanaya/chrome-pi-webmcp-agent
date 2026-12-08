@@ -425,4 +425,17 @@ test("PiWebMcpController queues follow-up messages and promotes them to steering
   const peeked = controller.agent.peekQueuedMessages();
   assert.equal(peeked.length, 1);
   assert.equal(peeked[0].content[0].text, "Keep it concise");
+
+  // Popping last queued message (ArrowUp edit) returns text + images and clears queue
+  const popped = controller.popLastQueuedMessage();
+  assert.equal(popped.text, "Keep it concise");
+  assert.equal(controller.getQueuedMessages().length, 0);
+  assert.equal(controller.agent.hasQueuedMessages(), false);
+
+  // Queueing with an image attachment preserves ImageContent payload
+  const img = { type: "image", data: "AAAA", mimeType: "image/png" };
+  const qImg = controller.queueFollowUp("Look at this", undefined, [img]);
+  assert.equal(qImg.images.length, 1);
+  assert.equal(qImg.message.content.length, 2);
+  assert.deepEqual(qImg.message.content[1], img);
 });

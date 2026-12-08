@@ -55,6 +55,7 @@ const el = {
   iconSend: document.getElementById("icon-send"),
   iconStop: document.getElementById("icon-stop"),
   composerQueue: document.getElementById("composer-queue"),
+  composerAttachments: document.getElementById("composer-attachments"),
   composerStatus: document.getElementById("composer-status"),
 
   toolsSearch: document.getElementById("tools-search"),
@@ -141,7 +142,8 @@ const state = {
   keys: {}, // { [providerId]: string }
   credentials: {}, // { [providerId]: { type: "oauth", access, refresh, expires, ... } }
   login: null, // { providerId, flow, url, busy }
-  chatSessions: new Map(), // originKey -> { originKey, container, hasUserSentMessage, currentAssistantTurn, toolCardMap, scrollTop }
+  draftImages: [], // [{ type: "image", data, mimeType }]
+  chatSessions: new Map(), // originKey -> { originKey, container, hasUserSentMessage, currentAssistantTurn, toolCardMap, scrollTop, stickToBottom, lastPrompt }
   tabDocState: new Map(), // tabId -> { originKey, docTimeOrigin }
 };
 
@@ -378,6 +380,9 @@ function switchTab(tabName) {
   el.viewChat.classList.toggle("active", tabName === "chat");
   el.viewTools.classList.toggle("active", tabName === "tools");
   el.viewConfig.classList.toggle("active", tabName === "config");
+  if (tabName === "chat") {
+    el.chatInput.focus();
+  }
 }
 
 // Background WebMCP Discovery & Execution
@@ -475,6 +480,8 @@ function getChatSession(originKey = state.activeOriginKey) {
       currentAssistantTurn: null,
       toolCardMap: new Map(),
       scrollTop: 0,
+      stickToBottom: true,
+      lastPrompt: null,
     };
     state.chatSessions.set(key, session);
   }
@@ -510,10 +517,15 @@ function resetChatView({ originKey = state.activeOriginKey, toast = false } = {}
   session.currentAssistantTurn = null;
   session.toolCardMap.clear();
   session.scrollTop = 0;
+  session.stickToBottom = true;
+  session.lastPrompt = null;
   session.container.textContent = "";
   if (key === state.activeOriginKey) {
+    state.draftImages = [];
+    renderComposerAttachments();
     setComposerStreamingState(false);
     renderComposerQueue();
+    if (state.activeTab === "chat") el.chatInput.focus();
   }
   renderEmptyStateIfNeeded(key);
   if (toast) showToast("New chat", "success");
@@ -833,8 +845,18 @@ function renderSitePermissionsUI() {
 }
 
 // UI Rendering: Chat & Streaming
-function scrollChatToBottom(originKey = state.activeOriginKey) {
-  if (normalizeOriginKey(originKey) !== state.activeOriginKey) return;
+function isNearChatBottom() {
+  return el.chatFeed.scrollHeight - el.chatFeed.scrollTop - el.chatFeed.clientHeight < 64;
+}
+
+function scrollChatToBottom(originKey = state.activeOriginKey, { force = false } = {}) {
+  const key = normalizeOriginKey(originKey);
+  if (key !== state.activeOriginKey) return;
+  const session = getChatSession(key);
+  if (force) {
+    session.stickToBottom = true;
+  }
+  if (!session.stickToBottom) return;
   el.chatFeed.scrollTop = el.chatFeed.scrollHeight;
 }
 
@@ -869,7 +891,7 @@ function renderEmptyStateIfNeeded(originKey = state.activeOriginKey) {
   session.container.appendChild(card);
 }
 
-function appendUserMessage(text, originKey = state.activeOriginKey) {
+function appendUserMessage(text, originKey = state.activeOriginKey, images = []) {
   const session = getChatSession(originKey);
   if (!session.hasUserSentMessage) {
     session.hasUserSentMessage = true;
@@ -877,9 +899,28 @@ function appendUserMessage(text, originKey = state.activeOriginKey) {
   }
   const bubble = document.createElement("div");
   bubble.className = "msg msg-user";
-  bubble.textContent = text;
+
+  if (Array.isArray(images) && images.length > 0) {
+    const grid = document.createElement("div");
+    grid.className = "msg-user-images";
+    for (const img of images) {
+      const imgEl = document.createElement("img");
+      imgEl.className = "msg-user-img";
+      imgEl.alt = "Attached image";
+      imgEl.src = `data:${img.mimeType};base64,${img.data}`;
+      grid.appendChild(imgEl);
+    }
+    bubble.appendChild(grid);
+  }
+
+  if (text) {
+    const textDiv = document.createElement("div");
+    textDiv.textContent = text;
+    bubble.appendChild(textDiv);
+  }
+
   session.container.appendChild(bubble);
-  scrollChatToBottom(session.originKey);
+  scrollChatToBottom(session.originKey, { force: true });
 }
 
 function createAssistantTurnView(originKey = state.activeOriginKey) {
@@ -1252,13 +1293,158 @@ function requestInlineApproval({ originKey, toolName, origin, annotations, args,
   });
 }
 
+const ALLOWED_IMAGE_MIMES = new Set(["image/png", "image/jpeg", "image/webp", "image/gif"]);
+const MAX_DRAFT_IMAGES = 4;
+const MAX_IMAGE_BYTES = 5 * 1024 * 1024;
+
+function readBlobAsBase64(blob) {
+  return new Promise((resolve, reject) => {
+    const reader = new FileReader();
+    reader.onload = () => {
+      const dataUrl = String(reader.result || "");
+      const idx = dataUrl.indexOf(",");
+      if (idx === -1) {
+        reject(new Error("Invalid image data"));
+        return;
+      }
+      resolve(dataUrl.slice(idx + 1));
+    };
+    reader.onerror = () => reject(new Error("Could not read pasted image"));
+    reader.readAsDataURL(blob);
+  });
+}
+
+function renderComposerAttachments() {
+  el.composerAttachments.textContent = "";
+  if (state.draftImages.length === 0) {
+    el.composerAttachments.classList.add("hidden");
+    return;
+  }
+  el.composerAttachments.classList.remove("hidden");
+
+  state.draftImages.forEach((img, idx) => {
+    const thumb = document.createElement("div");
+    thumb.className = "attach-thumb";
+
+    const imgEl = document.createElement("img");
+    imgEl.alt = "Pasted image";
+    imgEl.src = `data:${img.mimeType};base64,${img.data}`;
+
+    const removeBtn = document.createElement("button");
+    removeBtn.type = "button";
+    removeBtn.className = "attach-remove";
+    removeBtn.title = "Remove image";
+    removeBtn.textContent = "×";
+    removeBtn.addEventListener("click", () => {
+      state.draftImages.splice(idx, 1);
+      renderComposerAttachments();
+      setComposerStreamingState(piController.isStreaming);
+    });
+
+    thumb.append(imgEl, removeBtn);
+    el.composerAttachments.appendChild(thumb);
+  });
+}
+
+async function handleChatPaste(e) {
+  const items = e.clipboardData?.items;
+  if (!items || items.length === 0) return;
+
+  const imageFiles = [];
+  for (const item of items) {
+    if (item.kind === "file" && item.type && item.type.startsWith("image/")) {
+      const file = item.getAsFile();
+      if (file) imageFiles.push(file);
+    }
+  }
+  if (imageFiles.length === 0) return;
+
+  e.preventDefault();
+
+  if (!piController.modelSupportsImages()) {
+    showToast("Selected model does not support image input.", "error");
+    return;
+  }
+
+  for (const file of imageFiles) {
+    if (state.draftImages.length >= MAX_DRAFT_IMAGES) {
+      showToast(`Up to ${MAX_DRAFT_IMAGES} images per message.`, "info");
+      break;
+    }
+    const mimeType = ALLOWED_IMAGE_MIMES.has(file.type) ? file.type : "image/png";
+    if (file.size > MAX_IMAGE_BYTES) {
+      showToast("Pasted image exceeds 5 MB limit.", "error");
+      continue;
+    }
+    try {
+      const data = await readBlobAsBase64(file);
+      state.draftImages.push({ type: "image", data, mimeType });
+    } catch (err) {
+      showToast(err?.message || "Failed to attach image", "error");
+    }
+  }
+
+  renderComposerAttachments();
+  setComposerStreamingState(piController.isStreaming);
+}
+
+function showTurnError(turn, rawErr, originKey) {
+  turn.errorBox.textContent = "";
+  turn.errorBox.title = rawErr;
+
+  const msgSpan = document.createElement("span");
+  msgSpan.className = "msg-error-text";
+  msgSpan.textContent = formatApiError(rawErr);
+
+  const retryBtn = document.createElement("button");
+  retryBtn.type = "button";
+  retryBtn.className = "msg-retry-btn";
+  retryBtn.textContent = "Retry";
+  retryBtn.addEventListener("click", () => {
+    retryFailedTurn(turn, originKey);
+  });
+
+  turn.errorBox.append(msgSpan, retryBtn);
+  turn.errorBox.classList.remove("hidden");
+  turn.statusSpan.textContent = "error";
+}
+
+async function retryFailedTurn(turn, originKey) {
+  const key = normalizeOriginKey(originKey);
+  if (piController.originSessions?.get(key)?.agent?.state?.isStreaming) return;
+  if (!isModelConfiguredAndReady()) {
+    switchTab("config");
+    return;
+  }
+  if (!(await ensureFreshActiveCredential())) {
+    switchTab("config");
+    return;
+  }
+
+  const session = getChatSession(key);
+  turn.wrap.remove();
+  session.currentAssistantTurn = null;
+  session.stickToBottom = true;
+
+  try {
+    if (key === state.activeOriginKey) setComposerStreamingState(true);
+    await piController.retryLastTurn(key, session.lastPrompt);
+  } catch (err) {
+    if (key === state.activeOriginKey) setComposerStreamingState(false);
+    const errTurn = session.currentAssistantTurn || createAssistantTurnView(key);
+    showTurnError(errTurn, err?.message || String(err), key);
+    session.currentAssistantTurn = null;
+    scrollChatToBottom(key);
+  }
+}
+
 function setComposerStreamingState(streaming) {
-  const hasDraft = el.chatInput.value.trim().length > 0;
+  const hasDraft = el.chatInput.value.trim().length > 0 || state.draftImages.length > 0;
   const showStop = streaming && !hasDraft;
   el.btnSend.classList.toggle("streaming", showStop);
   el.iconSend.classList.toggle("hidden", showStop);
   el.iconStop.classList.toggle("hidden", !showStop);
-  el.btnSend.title = showStop ? "Stop" : streaming ? "Queue message" : "Send";
+  el.btnSend.title = showStop ? "Stop (Esc)" : streaming ? "Queue message" : "Send";
   el.composerStatus.textContent = streaming ? `Streaming (${piController.model?.id || "pi"})…` : "";
   el.composerStatus.classList.toggle("hidden", !streaming);
 }
@@ -1292,8 +1478,11 @@ function renderComposerQueue() {
 
     const textEl = document.createElement("span");
     textEl.className = "queue-text";
-    textEl.textContent = item.text;
-    textEl.title = item.text;
+    const imgCount = Array.isArray(item.images) ? item.images.length : 0;
+    const imgLabel = imgCount > 0 ? `[${imgCount} img${imgCount === 1 ? "" : "s"}]` : "";
+    const displayLabel = [imgLabel, item.text].filter(Boolean).join(" ");
+    textEl.textContent = displayLabel;
+    textEl.title = displayLabel;
 
     const removeBtn = document.createElement("button");
     removeBtn.type = "button";
@@ -1353,7 +1542,8 @@ function handleAgentEvent(event, originKey = state.activeOriginKey) {
 
     case "message_start": {
       if (event.message?.role === "user" && event.queuedEntry) {
-        appendUserMessage(event.queuedEntry.text, session.originKey);
+        session.lastPrompt = { text: event.queuedEntry.text, images: event.queuedEntry.images || [] };
+        appendUserMessage(event.queuedEntry.text, session.originKey, event.queuedEntry.images || []);
         if (isActive) renderComposerQueue();
       } else if (event.message?.role === "assistant") {
         session.currentAssistantTurn = createAssistantTurnView(session.originKey);
@@ -1396,10 +1586,7 @@ function handleAgentEvent(event, originKey = state.activeOriginKey) {
       }
 
       if (msg.stopReason === "error" && msg.errorMessage) {
-        turn.errorBox.textContent = formatApiError(msg.errorMessage);
-        turn.errorBox.title = msg.errorMessage;
-        turn.errorBox.classList.remove("hidden");
-        turn.statusSpan.textContent = "error";
+        showTurnError(turn, msg.errorMessage, session.originKey);
       } else if (msg.stopReason === "aborted") {
         turn.statusSpan.textContent = "stopped";
       } else {
@@ -1469,13 +1656,17 @@ function handleAgentEvent(event, originKey = state.activeOriginKey) {
 
 async function submitUserPrompt({ allowAbort = false } = {}) {
   const text = el.chatInput.value.trim();
+  const images = state.draftImages.slice();
+  const hasPayload = text.length > 0 || images.length > 0;
 
   if (piController.isStreaming) {
-    // Non-empty text while thinking -> queue as a follow-up message
-    if (text) {
+    // Non-empty draft while thinking -> queue as a follow-up message
+    if (hasPayload) {
       el.chatInput.value = "";
+      state.draftImages = [];
       autoGrowTextarea();
-      piController.queueFollowUp(text, state.activeOriginKey);
+      renderComposerAttachments();
+      piController.queueFollowUp(text, state.activeOriginKey, images);
       setComposerStreamingState(piController.isStreaming);
       renderComposerQueue();
       return;
@@ -1501,7 +1692,7 @@ async function submitUserPrompt({ allowAbort = false } = {}) {
   }
 
   // Idle with empty input: flush any leftover queued messages if present
-  if (!text) {
+  if (!hasPayload) {
     if (piController.getQueuedMessages(state.activeOriginKey).length > 0) {
       try {
         setComposerStreamingState(true);
@@ -1542,24 +1733,23 @@ async function submitUserPrompt({ allowAbort = false } = {}) {
 
   const promptOriginKey = state.activeOriginKey;
   const session = getChatSession(promptOriginKey);
+  session.lastPrompt = { text, images };
 
   el.chatInput.value = "";
+  state.draftImages = [];
   autoGrowTextarea();
-  appendUserMessage(text, promptOriginKey);
+  renderComposerAttachments();
+  appendUserMessage(text, promptOriginKey, images);
 
   try {
     setComposerStreamingState(true);
-    await piController.prompt(text);
+    await piController.prompt(text, images);
   } catch (err) {
     if (state.activeOriginKey === promptOriginKey) {
       setComposerStreamingState(false);
     }
     const turn = session.currentAssistantTurn || createAssistantTurnView(promptOriginKey);
-    const rawErr = err?.message || String(err);
-    turn.errorBox.textContent = formatApiError(rawErr);
-    turn.errorBox.title = rawErr;
-    turn.errorBox.classList.remove("hidden");
-    turn.statusSpan.textContent = "error";
+    showTurnError(turn, err?.message || String(err), promptOriginKey);
     session.currentAssistantTurn = null;
     scrollChatToBottom(promptOriginKey);
   }
@@ -2062,6 +2252,11 @@ function wireEvents() {
     }
   });
 
+  el.chatFeed.addEventListener("scroll", () => {
+    const session = getChatSession(state.activeOriginKey);
+    session.stickToBottom = isNearChatBottom();
+  });
+
   el.chatForm.addEventListener("submit", (e) => {
     e.preventDefault();
     submitUserPrompt({ allowAbort: true });
@@ -2071,10 +2266,44 @@ function wireEvents() {
     autoGrowTextarea();
     setComposerStreamingState(piController.isStreaming);
   });
+  el.chatInput.addEventListener("paste", handleChatPaste);
   el.chatInput.addEventListener("keydown", (e) => {
     if (e.key === "Enter" && !e.shiftKey) {
       e.preventDefault();
       submitUserPrompt({ allowAbort: false });
+      return;
+    }
+    if (
+      e.key === "ArrowUp" &&
+      el.chatInput.value === "" &&
+      state.draftImages.length === 0 &&
+      piController.getQueuedMessages(state.activeOriginKey).length > 0
+    ) {
+      const popped = piController.popLastQueuedMessage(state.activeOriginKey);
+      if (popped) {
+        e.preventDefault();
+        el.chatInput.value = popped.text || "";
+        state.draftImages = Array.isArray(popped.images) ? popped.images.slice() : [];
+        autoGrowTextarea();
+        renderComposerAttachments();
+        renderComposerQueue();
+        setComposerStreamingState(piController.isStreaming);
+        el.chatInput.setSelectionRange(el.chatInput.value.length, el.chatInput.value.length);
+      }
+    }
+  });
+
+  document.addEventListener("keydown", (e) => {
+    if (
+      e.key === "Escape" &&
+      state.activeTab === "chat" &&
+      piController.isStreaming &&
+      document.activeElement?.tagName !== "SELECT"
+    ) {
+      e.preventDefault();
+      piController.abort();
+      setComposerStreamingState(false);
+      renderComposerQueue();
     }
   });
 
